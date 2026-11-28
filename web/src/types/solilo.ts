@@ -90,15 +90,9 @@ export interface PaginatedResponse<T> {
   nextCursor: string | null
 }
 
-export interface ApiKeyMetadata {
-  id: string
-  label: string
-  prefix: string
+export interface UserReadApiKey {
+  rawKey: string
   allowedOrigins: string[]
   createdAt: string
   lastUsedAt: string | null
-}
-
-export interface CreatedApiKey extends ApiKeyMetadata {
-  rawKey: string
 }

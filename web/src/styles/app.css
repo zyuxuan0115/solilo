@@ -1681,6 +1681,71 @@ textarea:user-invalid {
 .key-prefix {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   word-break: break-all;
+  font-size: 0.9rem;
+}
+
+.origins-inline-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.origins-save-btn {
+  flex-shrink: 0;
+  min-inline-size: 5rem;
+}
+
+/* Accessible copy-button + external status live bubble */
+.copy-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.copy-btn {
+  min-inline-size: 24px;
+}
+
+.copy-icon::before {
+  content: '⧉';
+  font-size: 0.9em;
+}
+
+.copy-btn[data-copied] .copy-icon::before {
+  content: '✓';
+}
+
+.copy-btn[data-failed] .copy-icon::before {
+  content: '✕';
+}
+
+.copy-btn[data-copied] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.copy-btn[data-failed] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.copy-tip {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+
+.copy-btn[data-copied] + .copy-tip {
+  opacity: 1;
+}
+
+.copy-btn[data-failed] + .copy-tip {
+  color: var(--danger);
+  opacity: 1;
 }
 
 .snippet-header {

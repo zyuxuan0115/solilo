@@ -3,7 +3,7 @@ import type { SoliloTimelineElement } from '../embed/solilo-timeline'
 import { toPublicPosts } from '../lib/api'
 import { webEnv } from '../lib/env'
 import { type ThemeChoice } from '../lib/theme'
-import type { ApiKeyMetadata, CreatedApiKey, Post } from '../types/solilo'
+import type { Post, UserReadApiKey } from '../types/solilo'
 import { ModalDialog } from './ModalDialog'
 
 declare module 'react' {
@@ -21,37 +21,159 @@ declare module 'react' {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Declarative Invoker Command (--copy) + Fallback Copy Wiring
+// ---------------------------------------------------------------------------
+
+const copyTimers = new WeakMap<HTMLButtonElement, number>()
+let lastCopyAnnouncement = ''
+let copyListenerRegistered = false
+
+function legacyExecCopy(text: string): boolean {
+  const field = Object.assign(document.createElement('textarea'), { value: text })
+  field.setAttribute('readonly', '')
+  field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0'
+  document.body.append(field)
+  field.select()
+  try {
+    return document.execCommand('copy')
+  } finally {
+    field.remove()
+  }
+}
+
+function reportCopyResult(button: HTMLButtonElement, ok: boolean) {
+  const tip = button.nextElementSibling as HTMLElement | null
+  window.clearTimeout(copyTimers.get(button))
+  button.removeAttribute('data-copied')
+  button.removeAttribute('data-failed')
+
+  let message = ok ? '已复制' : '复制失败'
+  if (message === lastCopyAnnouncement) {
+    message += '\u00A0'
+  }
+  lastCopyAnnouncement = message
+
+  if (tip) tip.textContent = ''
+  void button.offsetWidth
+  button.setAttribute(ok ? 'data-copied' : 'data-failed', '')
+  window.requestAnimationFrame(() => {
+    if (tip) tip.textContent = message
+  })
+
+  copyTimers.set(
+    button,
+    window.setTimeout(() => {
+      button.removeAttribute('data-copied')
+      button.removeAttribute('data-failed')
+      if (tip) tip.textContent = ''
+    }, 2000),
+  )
+}
+
+async function performCopy(button: HTMLButtonElement, target: HTMLElement) {
+  const text = target.matches('input, textarea')
+    ? (target as HTMLInputElement | HTMLTextAreaElement).value
+    : target.innerText.trim()
+  if (!text) return
+
+  try {
+    await navigator.clipboard.writeText(text)
+    reportCopyResult(button, true)
+  } catch {
+    if (legacyExecCopy(text)) {
+      reportCopyResult(button, true)
+    } else {
+      reportCopyResult(button, false)
+    }
+  }
+}
+
+function ensureGlobalCopyListener() {
+  if (copyListenerRegistered || typeof window === 'undefined') return
+  copyListenerRegistered = true
+
+  if ('CommandEvent' in window) {
+    document.addEventListener(
+      'command',
+      (event) => {
+        const cmdEvent = event as Event & {
+          command?: string
+          source?: Element | null
+        }
+        if (
+          cmdEvent.command === '--copy' &&
+          cmdEvent.source instanceof HTMLButtonElement &&
+          event.target instanceof HTMLElement
+        ) {
+          void performCopy(cmdEvent.source, event.target)
+        }
+      },
+      true,
+    )
+  } else {
+    document.addEventListener('click', (event) => {
+      const btn = (event.target as Element | null)?.closest?.(
+        'button[command="--copy"]',
+      ) as HTMLButtonElement | null
+      if (!btn) return
+      const targetId = btn.getAttribute('commandfor')
+      const target = targetId ? document.getElementById(targetId) : null
+      if (target) {
+        void performCopy(btn, target)
+      }
+    })
+  }
+}
+
+function CopyActionButton({ targetId, label }: { targetId: string; label: string }) {
+  return (
+    <span className="copy-wrap">
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm copy-btn"
+        {...({ command: '--copy', commandfor: targetId } as Record<string, string>)}
+      >
+        <span className="copy-icon" aria-hidden="true" />
+        <span>{label}</span>
+      </button>
+      <span className="copy-tip" role="status" />
+    </span>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Settings Dialog (Permanent Read-Only Key, Website Embed & Theme)
+// ---------------------------------------------------------------------------
+
 interface ApiKeysEmbedDialogProps {
   open: boolean
   posts: Post[]
-  apiKeys: ApiKeyMetadata[]
+  readApiKey: UserReadApiKey | null
   themeChoice: ThemeChoice
   onChangeTheme: (choice: ThemeChoice) => void
   onClose: () => void
-  onCreateKey: (input: { label: string; allowedOrigins: string[] }) => Promise<CreatedApiKey>
-  onRevokeKey: (id: string) => Promise<void>
+  onUpdateOrigins: (allowedOrigins: string[]) => Promise<UserReadApiKey>
 }
 
 export function ApiKeysEmbedDialog({
   open,
   posts,
-  apiKeys,
+  readApiKey,
   themeChoice,
   onChangeTheme,
   onClose,
-  onCreateKey,
-  onRevokeKey,
+  onUpdateOrigins,
 }: ApiKeysEmbedDialogProps) {
-  const [label, setLabel] = useState('kate0115.cc 个人网站嵌入')
-  const [originsText, setOriginsText] = useState('https://kate0115.cc')
-  const [creating, setCreating] = useState(false)
-  const [revokingId, setRevokingId] = useState<string | null>(null)
-  const [freshKey, setFreshKey] = useState<CreatedApiKey | null>(null)
-  const [copiedTarget, setCopiedTarget] = useState<string | null>(null)
+  const [originsText, setOriginsText] = useState('')
+  const [savingOrigins, setSavingOrigins] = useState(false)
+  const [savedNotice, setSavedNotice] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const previewRef = useRef<HTMLElement | null>(null)
-  const labelInputId = useId()
+  const rawKeyCodeId = useId()
+  const embedCodeId = useId()
+  const curlCodeId = useId()
   const originsInputId = useId()
   const originsHintId = useId()
   const themeSysId = useId()
@@ -59,62 +181,42 @@ export function ApiKeysEmbedDialog({
   const themeDarkId = useId()
 
   useEffect(() => {
+    ensureGlobalCopyListener()
+  }, [])
+
+  useEffect(() => {
+    if (readApiKey) {
+      setOriginsText(readApiKey.allowedOrigins.join(', '))
+    }
+  }, [readApiKey, open])
+
+  useEffect(() => {
     const el = previewRef.current as SoliloTimelineElement | null
     if (!el) return
     el.previewItems = toPublicPosts(posts)
   }, [posts, open])
 
-  async function handleCreate(event: FormEvent<HTMLFormElement>) {
+  async function handleSaveOrigins(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!label.trim()) return
-
     setError(null)
-    setCreating(true)
+    setSavedNotice(false)
+    setSavingOrigins(true)
     try {
       const origins = originsText
         .split(/[,\n]/)
         .map((s) => s.trim())
         .filter(Boolean)
-      const created = await onCreateKey({
-        label: label.trim(),
-        allowedOrigins: origins,
-      })
-      setFreshKey(created)
+      await onUpdateOrigins(origins)
+      setSavedNotice(true)
+      window.setTimeout(() => setSavedNotice(false), 2500)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '生成 API Key 失败。')
+      setError(err instanceof Error ? err.message : '保存域名设置失败。')
     } finally {
-      setCreating(false)
+      setSavingOrigins(false)
     }
   }
 
-  async function handleRevoke(id: string) {
-    setRevokingId(id)
-    setError(null)
-    try {
-      await onRevokeKey(id)
-      if (freshKey?.id === id) {
-        setFreshKey(null)
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '吊销失败。')
-    } finally {
-      setRevokingId(null)
-    }
-  }
-
-  async function copyText(key: string, value: string) {
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopiedTarget(key)
-      window.setTimeout(() => {
-        setCopiedTarget((curr) => (curr === key ? null : curr))
-      }, 2000)
-    } catch {
-      // Clipboard API unavailable
-    }
-  }
-
-  const displayKey = freshKey?.rawKey ?? 'slk_替换为你的只读密钥'
+  const displayKey = readApiKey?.rawKey ?? '正在读取你的专属只读密钥…'
   const publicBase = `${webEnv.publicOrigin}/apps/solilo`
   const embedSnippet = `<script type="module" src="${publicBase}/embed.js"></script>
 <solilo-timeline
@@ -131,31 +233,29 @@ export function ApiKeysEmbedDialog({
       open={open}
       onClose={onClose}
       title="设置"
-      subtitle="管理只读 API Key、个人网站嵌入代码与界面外观主题。"
+      subtitle="查看你的固定只读密钥、获取个人网站嵌入代码，或切换界面外观主题。"
       maxWidth="44rem"
     >
       <section className="dialog-section">
-        <h3 className="section-heading">1. 只读 API Key 管理</h3>
-        <form method="post" onSubmit={handleCreate} className="api-key-form">
-          <div className="two-col-fields">
-            <div className="field-group compact">
-              <label htmlFor={labelInputId}>
-                用途备注 <span aria-hidden="true">*</span>
-              </label>
-              <input
-                id={labelInputId}
-                name="label"
-                type="text"
-                required
-                maxLength={80}
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="例如：kate0115.cc 首页"
-              />
-            </div>
+        <h3 className="section-heading">1. 你的固定只读 API Key</h3>
+        <p className="field-hint">
+          每个账号拥有唯一固定的只读密钥，仅用于读取你设为「公开」的时间线记录。
+        </p>
 
-            <div className="field-group compact">
-              <label htmlFor={originsInputId}>允许跨域调用的网站（可选）</label>
+        <div className="fresh-key-box">
+          <div className="fresh-key-header">
+            <strong>专属只读密钥：</strong>
+            <CopyActionButton targetId={rawKeyCodeId} label="复制密钥" />
+          </div>
+          <code id={rawKeyCodeId} className="fresh-key-code">
+            {displayKey}
+          </code>
+        </div>
+
+        <form method="post" onSubmit={handleSaveOrigins} className="origins-config-form">
+          <div className="field-group compact">
+            <label htmlFor={originsInputId}>允许跨域调用的网站白名单（可选）</label>
+            <div className="origins-inline-row">
               <input
                 id={originsInputId}
                 name="allowedOrigins"
@@ -165,97 +265,46 @@ export function ApiKeysEmbedDialog({
                 spellCheck={false}
                 aria-describedby={originsHintId}
                 value={originsText}
-                onChange={(e) => setOriginsText(e.target.value)}
-                placeholder="https://kate0115.cc"
+                onChange={(e) => {
+                  setOriginsText(e.target.value)
+                  if (savedNotice) setSavedNotice(false)
+                }}
+                placeholder="例如 https://kate0115.cc（留空则允许任意来源调用）"
               />
-              <span id={originsHintId} className="field-hint">
-                多个域名用逗号分隔；留空则允许任意来源。
-              </span>
-            </div>
-          </div>
-
-          {error ? <p className="error-text">{error}</p> : null}
-
-          <div>
-            <button type="submit" className="btn btn-primary btn-sm" disabled={creating}>
-              {creating ? '生成中…' : '＋ 生成只读 API Key'}
-            </button>
-          </div>
-        </form>
-
-        {freshKey ? (
-          <div className="fresh-key-box" role="status" aria-live="polite">
-            <div className="fresh-key-header">
-              <strong>新密钥已生成（仅完整显示这一次，请立即保存）：</strong>
               <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => void copyText('rawKey', freshKey.rawKey)}
+                type="submit"
+                className="btn btn-secondary btn-sm origins-save-btn"
+                disabled={savingOrigins || !readApiKey}
               >
-                {copiedTarget === 'rawKey' ? '已复制 ✓' : '复制密钥'}
+                {savingOrigins ? '保存中…' : savedNotice ? '已保存 ✓' : '保存'}
               </button>
             </div>
-            <code className="fresh-key-code">{freshKey.rawKey}</code>
+            <span id={originsHintId} className="field-hint">
+              多个域名用逗号分隔；留空时不限制调用来源。
+            </span>
           </div>
-        ) : null}
-
-        {apiKeys.length > 0 ? (
-          <ul className="connected-account-list">
-            {apiKeys.map((item) => (
-              <li key={item.id} className="connected-account-item">
-                <div>
-                  <div className="account-acct">
-                    {item.label} <code className="key-prefix">{item.prefix}…</code>
-                  </div>
-                  <div className="field-hint">
-                    允许来源：
-                    {item.allowedOrigins.length > 0 ? item.allowedOrigins.join(', ') : '不限'}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={revokingId === item.id}
-                  onClick={() => void handleRevoke(item.id)}
-                >
-                  {revokingId === item.id ? '吊销中…' : '吊销'}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+          {error ? <p className="error-text">{error}</p> : null}
+        </form>
       </section>
 
       <section className="dialog-section">
         <div className="snippet-header">
-          <h3 className="section-heading">2. 嵌入个人网站（Web Component）</h3>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => void copyText('embed', embedSnippet)}
-          >
-            {copiedTarget === 'embed' ? '已复制代码 ✓' : '复制 HTML 代码'}
-          </button>
+          <h3 className="section-heading">2. 嵌入个人网站（已自动填入你的密钥）</h3>
+          <CopyActionButton targetId={embedCodeId} label="复制 HTML 代码" />
         </div>
         <p className="field-hint">
           原生 Shadow DOM 封装，不会污染你博客的现有 CSS，同时自动继承字体与深浅色变量：
         </p>
         <pre className="code-block">
-          <code>{embedSnippet}</code>
+          <code id={embedCodeId}>{embedSnippet}</code>
         </pre>
 
         <div className="snippet-header">
           <span className="field-hint">或者直接通过 Web API 拉取 JSON 数据：</span>
-          <button
-            type="button"
-            className="text-link-btn"
-            onClick={() => void copyText('rest', restSnippet)}
-          >
-            {copiedTarget === 'rest' ? '已复制 ✓' : '复制 curl 示例'}
-          </button>
+          <CopyActionButton targetId={curlCodeId} label="复制 curl 示例" />
         </div>
         <pre className="code-block compact">
-          <code>{restSnippet}</code>
+          <code id={curlCodeId}>{restSnippet}</code>
         </pre>
       </section>
 

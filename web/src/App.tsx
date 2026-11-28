@@ -20,13 +20,13 @@ import {
 } from './lib/theme'
 import { formatDayHeading, getLocalDayKey } from './lib/time'
 import type {
-  ApiKeyMetadata,
   ConnectedAccount,
   CreatePostInput,
   FediversePlatform,
   Post,
   PostMedia,
   UpdatePostInput,
+  UserReadApiKey,
 } from './types/solilo'
 
 type VisibilityFilter = 'all' | 'public' | 'private'
@@ -41,7 +41,7 @@ export function App() {
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
-  const [apiKeys, setApiKeys] = useState<ApiKeyMetadata[]>([])
+  const [readApiKey, setReadApiKey] = useState<UserReadApiKey | null>(null)
   const [filter, setFilter] = useState<VisibilityFilter>('all')
 
   const [accountsModalOpen, setAccountsModalOpen] = useState(false)
@@ -110,15 +110,15 @@ export function App() {
   const loadWorkspace = useCallback(async (activeClient: SoliloClient) => {
     setLoadingPosts(true)
     try {
-      const [postPage, accList, keyList] = await Promise.all([
+      const [postPage, accList, keyInfo] = await Promise.all([
         activeClient.listPosts({ limit: 25 }),
         activeClient.listAccounts(),
-        activeClient.listApiKeys(),
+        activeClient.getReadApiKey(),
       ])
       setPosts(postPage.items)
       setNextCursor(postPage.nextCursor)
       setAccounts(accList)
-      setApiKeys(keyList)
+      setReadApiKey(keyInfo)
     } catch (err) {
       setBanner({
         tone: 'error',
@@ -133,7 +133,7 @@ export function App() {
     if (!client) {
       setPosts([])
       setAccounts([])
-      setApiKeys([])
+      setReadApiKey(null)
       setNextCursor(null)
       return
     }
@@ -219,18 +219,11 @@ export function App() {
     setAccounts((prev) => prev.filter((a) => a.id !== accountId))
   }
 
-  async function handleCreateApiKey(input: { label: string; allowedOrigins: string[] }) {
+  async function handleUpdateReadKeyOrigins(allowedOrigins: string[]) {
     if (!client) throw new Error('未登录')
-    const created = await client.createApiKey(input)
-    const { rawKey: _ignored, ...meta } = created
-    setApiKeys((prev) => [meta, ...prev])
-    return created
-  }
-
-  async function handleRevokeApiKey(id: string) {
-    if (!client) return
-    await client.deleteApiKey(id)
-    setApiKeys((prev) => prev.filter((k) => k.id !== id))
+    const updated = await client.updateReadApiKeyOrigins(allowedOrigins)
+    setReadApiKey(updated)
+    return updated
   }
 
   async function handleSignOut() {
@@ -432,12 +425,11 @@ export function App() {
       <ApiKeysEmbedDialog
         open={embedModalOpen}
         posts={posts}
-        apiKeys={apiKeys}
+        readApiKey={readApiKey}
         themeChoice={themeChoice}
         onChangeTheme={handleThemeChange}
         onClose={() => setEmbedModalOpen(false)}
-        onCreateKey={handleCreateApiKey}
-        onRevokeKey={handleRevokeApiKey}
+        onUpdateOrigins={handleUpdateReadKeyOrigins}
       />
 
       <ImageLightboxDialog

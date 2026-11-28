@@ -33,6 +33,14 @@ export const ConnectAccountStartRequestSchema = z
         example: 'mastodon.social',
         description: 'Mastodon or Misskey instance domain or URL.',
       }),
+    client: z
+      .enum(['web', 'android'])
+      .optional()
+      .openapi({
+        example: 'web',
+        description:
+          'Optional initiating client surface. When set to "android", OAuth/MiAuth callbacks redirect to solilo://oauth-callback.',
+      }),
   })
   .openapi('ConnectAccountStartRequest')
 

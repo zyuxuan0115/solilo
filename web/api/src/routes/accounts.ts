@@ -170,7 +170,14 @@ const deleteAccountRoute = createRoute({
   },
 })
 
-function buildWebRedirectUrl(params: Record<string, string>): string {
+function buildClientRedirectUrl(
+  client: 'web' | 'android' | undefined,
+  params: Record<string, string>,
+): string {
+  if (client === 'android') {
+    const qs = new URLSearchParams(params).toString()
+    return `solilo://oauth-callback${qs ? `?${qs}` : ''}`
+  }
   const url = new URL(env.PUBLIC_WEB_URL)
   for (const [key, value] of Object.entries(params)) {
     url.searchParams.set(key, value)
@@ -186,7 +193,7 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
   })
   .openapi(connectMastodonStartRoute, async (c) => {
     const { uid } = c.get('authUser')
-    const { instance } = c.req.valid('json')
+    const { instance, client } = c.req.valid('json')
 
     let normalized: { origin: string; host: string }
     try {
@@ -210,6 +217,7 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
         platform: 'mastodon',
         instanceOrigin: normalized.origin,
         instanceHost: normalized.host,
+        client,
       })
 
       const authorizeUrl = buildMastodonAuthorizeUrl({
@@ -235,7 +243,11 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
   .openapi(mastodonCallbackRoute, async (c) => {
     const { code, state, error } = c.req.valid('query')
     if (error) {
-      return c.redirect(buildWebRedirectUrl({ connected: 'error', reason: error }), 302)
+      const maybeState = state ? await consumeOAuthState(state, 'mastodon') : null
+      return c.redirect(
+        buildClientRedirectUrl(maybeState?.client, { connected: 'error', reason: error }),
+        302,
+      )
     }
     if (!code || !state) {
       return c.json(
@@ -282,12 +294,12 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
       })
 
       return c.redirect(
-        buildWebRedirectUrl({ connected: 'mastodon', acct: saved.acct }),
+        buildClientRedirectUrl(stateRecord.client, { connected: 'mastodon', acct: saved.acct }),
         302,
       )
     } catch (err) {
       return c.redirect(
-        buildWebRedirectUrl({
+        buildClientRedirectUrl(stateRecord.client, {
           connected: 'error',
           reason: err instanceof Error ? err.message : 'Mastodon exchange failed',
         }),
@@ -297,7 +309,7 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
   })
   .openapi(connectMisskeyStartRoute, async (c) => {
     const { uid } = c.get('authUser')
-    const { instance } = c.req.valid('json')
+    const { instance, client } = c.req.valid('json')
 
     let normalized: { origin: string; host: string }
     try {
@@ -319,6 +331,7 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
       platform: 'misskey',
       instanceOrigin: normalized.origin,
       instanceHost: normalized.host,
+      client,
     })
 
     const authorizeUrl = buildMisskeyMiAuthUrl({
@@ -374,12 +387,12 @@ export const accountsRouter = new OpenAPIHono<AppEnv>()
       })
 
       return c.redirect(
-        buildWebRedirectUrl({ connected: 'misskey', acct: saved.acct }),
+        buildClientRedirectUrl(stateRecord.client, { connected: 'misskey', acct: saved.acct }),
         302,
       )
     } catch (err) {
       return c.redirect(
-        buildWebRedirectUrl({
+        buildClientRedirectUrl(stateRecord.client, {
           connected: 'error',
           reason: err instanceof Error ? err.message : 'Misskey verification failed',
         }),

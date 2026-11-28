@@ -1,8 +1,6 @@
 import type {
-  ApiKeyMetadata,
   ConnectedAccount,
   CreatePostInput,
-  CreatedApiKey,
   FediversePlatform,
   PaginatedResponse,
   Post,
@@ -10,6 +8,7 @@ import type {
   PostMediaMimeType,
   PublicPost,
   UpdatePostInput,
+  UserReadApiKey,
 } from '../types/solilo'
 import { webEnv } from './env'
 import { getClientAuth } from './firebase'
@@ -37,9 +36,8 @@ export interface SoliloClient {
     instance: string,
   ): Promise<{ authorizeUrl?: string; sandboxAccount?: ConnectedAccount }>
   deleteAccount(id: string): Promise<void>
-  listApiKeys(): Promise<ApiKeyMetadata[]>
-  createApiKey(input: { label: string; allowedOrigins: string[] }): Promise<CreatedApiKey>
-  deleteApiKey(id: string): Promise<void>
+  getReadApiKey(): Promise<UserReadApiKey>
+  updateReadApiKeyOrigins(allowedOrigins: string[]): Promise<UserReadApiKey>
 }
 
 async function getIdTokenOrThrow(): Promise<string> {
@@ -140,19 +138,13 @@ export function createCloudSoliloClient(): SoliloClient {
         method: 'DELETE',
       })
     },
-    async listApiKeys() {
-      const data = await apiFetch<{ items: ApiKeyMetadata[] }>('/api-keys')
-      return data.items
+    getReadApiKey() {
+      return apiFetch<UserReadApiKey>('/api-keys')
     },
-    createApiKey(input) {
-      return apiFetch<CreatedApiKey>('/api-keys', {
-        method: 'POST',
-        body: JSON.stringify(input),
-      })
-    },
-    async deleteApiKey(id) {
-      await apiFetch<{ deleted: true }>(`/api-keys/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
+    updateReadApiKeyOrigins(allowedOrigins) {
+      return apiFetch<UserReadApiKey>('/api-keys', {
+        method: 'PATCH',
+        body: JSON.stringify({ allowedOrigins }),
       })
     },
   }
@@ -165,11 +157,22 @@ export function createCloudSoliloClient(): SoliloClient {
 interface SandboxState {
   posts: Post[]
   accounts: ConnectedAccount[]
-  apiKeys: ApiKeyMetadata[]
+  readApiKey: UserReadApiKey
 }
 
 const SANDBOX_STORAGE_KEY = 'solilo-local-sandbox-v1'
 const sandboxPendingMedia = new Map<string, PostMedia>()
+
+function createDefaultSandboxReadKey(createdAt: string): UserReadApiKey {
+  const randomPart =
+    Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14)
+  return {
+    rawKey: `slk_preview_${randomPart}`,
+    allowedOrigins: [],
+    createdAt,
+    lastUsedAt: null,
+  }
+}
 
 function defaultSandboxState(): SandboxState {
   const now = Date.now()
@@ -252,7 +255,7 @@ function defaultSandboxState(): SandboxState {
         updatedAt: yesterday,
       },
     ],
-    apiKeys: [],
+    readApiKey: createDefaultSandboxReadKey(yesterday),
   }
 }
 
@@ -260,15 +263,23 @@ function loadSandbox(): SandboxState {
   try {
     const raw = localStorage.getItem(SANDBOX_STORAGE_KEY)
     if (raw) {
-      const parsed = JSON.parse(raw) as SandboxState
-      return {
+      const parsed = JSON.parse(raw) as Partial<SandboxState>
+      const ensuredKey =
+        parsed.readApiKey && typeof parsed.readApiKey.rawKey === 'string'
+          ? parsed.readApiKey
+          : createDefaultSandboxReadKey(new Date().toISOString())
+      const normalized: SandboxState = {
         accounts: parsed.accounts ?? [],
-        apiKeys: parsed.apiKeys ?? [],
+        readApiKey: ensuredKey,
         posts: (parsed.posts ?? []).map((p) => ({
           ...p,
           media: Array.isArray(p.media) ? p.media : [],
         })),
       }
+      if (!parsed.readApiKey) {
+        saveSandbox(normalized)
+      }
+      return normalized
     }
   } catch {
     // Fall back to default seed
@@ -555,29 +566,17 @@ export function createSandboxSoliloClient(): SoliloClient {
       state.accounts = state.accounts.filter((a) => a.id !== id)
       saveSandbox(state)
     },
-    async listApiKeys() {
-      return loadSandbox().apiKeys
+    async getReadApiKey() {
+      return loadSandbox().readApiKey
     },
-    async createApiKey(input) {
+    async updateReadApiKeyOrigins(allowedOrigins) {
       const state = loadSandbox()
-      const randomPart = Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14)
-      const rawKey = `slk_preview_${randomPart}`
-      const meta: ApiKeyMetadata = {
-        id: `key_${Date.now().toString(36)}`,
-        label: input.label,
-        prefix: rawKey.slice(0, 12),
-        allowedOrigins: input.allowedOrigins,
-        createdAt: new Date().toISOString(),
-        lastUsedAt: null,
+      state.readApiKey = {
+        ...state.readApiKey,
+        allowedOrigins,
       }
-      state.apiKeys.unshift(meta)
       saveSandbox(state)
-      return { ...meta, rawKey }
-    },
-    async deleteApiKey(id) {
-      const state = loadSandbox()
-      state.apiKeys = state.apiKeys.filter((k) => k.id !== id)
-      saveSandbox(state)
+      return state.readApiKey
     },
   }
 }

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "332609234922",
+    "project_id": "solilo-f8c49",
+    "storage_bucket": "solilo-f8c49.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:332609234922:android:f760c47ddd514635433493",
+        "android_client_info": {
+          "package_name": "cc.kate0115.solilo"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDw3wRQmYXX6umksSeNvgovmvxLKkzm13g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

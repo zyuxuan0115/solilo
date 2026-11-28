@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { env } from '../config/env.js'
 import { getDb, getStorageBucket } from '../config/firebase.js'
 import type { ConnectedAccount, FediversePlatform } from '../schemas/account.js'
-import type { ApiKeyMetadata } from '../schemas/apiKey.js'
+import type { UserReadApiKey } from '../schemas/apiKey.js'
 import type {
   DeliveryReceipt,
   FediverseVisibility,
@@ -40,6 +40,7 @@ export interface OAuthStateRecord {
   platform: FediversePlatform
   instanceOrigin: string
   instanceHost: string
+  client?: 'web' | 'android'
   createdAt: string
   expiresAt: string
 }
@@ -50,9 +51,20 @@ export interface StoredMediaRecord extends PostMedia {
   createdAt: string
 }
 
-interface StoredApiKeyRecord extends ApiKeyMetadata {
+interface StoredUserReadApiKeyField {
+  encryptedRawKey: string
+  keyHash: string
+  allowedOrigins: string[]
+  createdAt: string
+}
+
+interface StoredApiKeyRecord {
   uid: string
   keyHash: string
+  prefix: string
+  allowedOrigins: string[]
+  createdAt: string
+  lastUsedAt: string | null
 }
 
 function userDoc(uid: string) {
@@ -569,6 +581,7 @@ export async function createOAuthState(input: {
   platform: FediversePlatform
   instanceOrigin: string
   instanceHost: string
+  client?: 'web' | 'android'
 }): Promise<OAuthStateRecord> {
   const state = randomUUID()
   const now = Date.now()
@@ -578,6 +591,7 @@ export async function createOAuthState(input: {
     platform: input.platform,
     instanceOrigin: input.instanceOrigin,
     instanceHost: input.instanceHost,
+    client: input.client ?? 'web',
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
   }
@@ -605,56 +619,112 @@ export async function consumeOAuthState(
 }
 
 // ---------------------------------------------------------------------------
-// Public Read API Keys
+// Permanent Per-User Read-Only API Key
 // ---------------------------------------------------------------------------
 
-export async function createApiKeyRecord(
+export async function getOrCreateUserReadApiKey(uid: string): Promise<UserReadApiKey> {
+  const db = getDb()
+  const uRef = userDoc(uid)
+
+  return db.runTransaction(async (tx) => {
+    const uSnap = await tx.get(uRef)
+    const existing = (uSnap.data() as { readApiKey?: StoredUserReadApiKeyField } | undefined)
+      ?.readApiKey
+
+    if (existing?.encryptedRawKey && existing?.keyHash) {
+      const indexRef = db.collection('apiKeys').doc(existing.keyHash)
+      const indexSnap = await tx.get(indexRef)
+      const rawKey = decryptSecret(existing.encryptedRawKey)
+      const allowedOrigins = existing.allowedOrigins ?? []
+
+      if (!indexSnap.exists) {
+        const repaired: StoredApiKeyRecord = {
+          uid,
+          keyHash: existing.keyHash,
+          prefix: rawKey.slice(0, 12),
+          allowedOrigins,
+          createdAt: existing.createdAt,
+          lastUsedAt: null,
+        }
+        tx.set(indexRef, repaired)
+      }
+
+      const lastUsedAt = indexSnap.exists
+        ? ((indexSnap.data() as StoredApiKeyRecord).lastUsedAt ?? null)
+        : null
+
+      return {
+        rawKey,
+        allowedOrigins,
+        createdAt: existing.createdAt,
+        lastUsedAt,
+      }
+    }
+
+    const { rawKey, keyHash, prefix } = generateApiKey()
+    const now = new Date().toISOString()
+
+    const userField: StoredUserReadApiKeyField = {
+      encryptedRawKey: encryptSecret(rawKey),
+      keyHash,
+      allowedOrigins: [],
+      createdAt: now,
+    }
+
+    const indexRecord: StoredApiKeyRecord = {
+      uid,
+      keyHash,
+      prefix,
+      allowedOrigins: [],
+      createdAt: now,
+      lastUsedAt: null,
+    }
+
+    tx.set(uRef, { readApiKey: userField }, { merge: true })
+    tx.set(db.collection('apiKeys').doc(keyHash), indexRecord)
+
+    return {
+      rawKey,
+      allowedOrigins: [],
+      createdAt: now,
+      lastUsedAt: null,
+    }
+  })
+}
+
+export async function updateUserReadApiKeyOrigins(
   uid: string,
-  input: { label: string; allowedOrigins: string[] },
-): Promise<ApiKeyMetadata & { rawKey: string }> {
-  const { rawKey, keyHash, prefix } = generateApiKey()
-  const id = `key_${randomBytes(6).toString('hex')}`
-  const now = new Date().toISOString()
+  allowedOrigins: string[],
+): Promise<UserReadApiKey> {
+  const current = await getOrCreateUserReadApiKey(uid)
+  const keyHash = hashApiKey(current.rawKey)
+  const db = getDb()
+  const uRef = userDoc(uid)
+  const indexRef = db.collection('apiKeys').doc(keyHash)
 
-  const record: StoredApiKeyRecord = {
-    id,
-    uid,
-    keyHash,
-    label: input.label,
-    prefix,
-    allowedOrigins: input.allowedOrigins,
-    createdAt: now,
-    lastUsedAt: null,
-  }
-
-  await getDb().collection('apiKeys').doc(keyHash).set(record)
+  await db.runTransaction(async (tx) => {
+    const uSnap = await tx.get(uRef)
+    const existing = (uSnap.data() as { readApiKey?: StoredUserReadApiKeyField } | undefined)
+      ?.readApiKey
+    if (existing) {
+      tx.set(
+        uRef,
+        {
+          readApiKey: {
+            ...existing,
+            allowedOrigins,
+          },
+        },
+        { merge: true },
+      )
+    }
+    tx.set(indexRef, { allowedOrigins }, { merge: true })
+  })
 
   return {
-    id,
-    label: record.label,
-    prefix: record.prefix,
-    allowedOrigins: record.allowedOrigins,
-    createdAt: record.createdAt,
-    lastUsedAt: null,
-    rawKey,
+    ...current,
+    allowedOrigins,
   }
-}
-
-export async function listApiKeysForUser(uid: string): Promise<ApiKeyMetadata[]> {
-  const snap = await getDb().collection('apiKeys').where('uid', '==', uid).get()
-  const items = snap.docs.map((doc) => {
-    const { uid: _u, keyHash: _h, ...meta } = doc.data() as StoredApiKeyRecord
-    return meta
-  })
-  return items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-}
-
-export async function deleteApiKeyRecord(uid: string, keyId: string): Promise<boolean> {
-  const snap = await getDb().collection('apiKeys').where('uid', '==', uid).get()
-  const target = snap.docs.find((doc) => (doc.data() as StoredApiKeyRecord).id === keyId)
-  if (!target) return false
-  await target.ref.delete()
-  return true
 }
 
 export async function resolveApiKey(

@@ -1,36 +1,27 @@
-import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
+import { OpenAPIHono, createRoute } from '@hono/zod-openapi'
 import { requireFirebaseAuth } from '../middleware/auth.js'
 import {
-  ApiKeyListResponseSchema,
-  CreateApiKeyRequestSchema,
-  CreateApiKeyResponseSchema,
+  UpdateReadApiKeyRequestSchema,
+  UserReadApiKeySchema,
 } from '../schemas/apiKey.js'
 import { ErrorResponseSchema } from '../schemas/common.js'
 import {
-  createApiKeyRecord,
-  deleteApiKeyRecord,
-  listApiKeysForUser,
+  getOrCreateUserReadApiKey,
+  updateUserReadApiKeyOrigins,
 } from '../services/firestore.js'
 import type { AppEnv } from '../types.js'
 
-const ApiKeyIdParamSchema = z.object({
-  id: z.string().min(1).openapi({
-    param: { name: 'id', in: 'path' },
-    example: 'key_9f8e7d6c5b4a',
-  }),
-})
-
-const listApiKeysRoute = createRoute({
+const getReadApiKeyRoute = createRoute({
   method: 'get',
   path: '/',
   tags: ['Public API Keys'],
-  summary: 'List read-only API keys for embedding your public timeline on websites',
+  summary: 'Get (or initialize once) your permanent personal read-only API key',
   security: [{ FirebaseBearer: [] }],
   middleware: [requireFirebaseAuth] as const,
   responses: {
     200: {
-      description: 'API key metadata list',
-      content: { 'application/json': { schema: ApiKeyListResponseSchema } },
+      description: 'Your fixed read-only API key and allowed origins',
+      content: { 'application/json': { schema: UserReadApiKeySchema } },
     },
     401: {
       description: 'Unauthorized',
@@ -39,81 +30,44 @@ const listApiKeysRoute = createRoute({
   },
 })
 
-const createApiKeyRoute = createRoute({
-  method: 'post',
+const updateReadApiKeyOriginsRoute = createRoute({
+  method: 'patch',
   path: '/',
   tags: ['Public API Keys'],
-  summary: 'Create a read-only API key for website embedding or external pulls',
+  summary: 'Update optional allowed CORS origins for your permanent read-only API key',
   security: [{ FirebaseBearer: [] }],
   middleware: [requireFirebaseAuth] as const,
   request: {
     body: {
       required: true,
-      content: { 'application/json': { schema: CreateApiKeyRequestSchema } },
+      content: { 'application/json': { schema: UpdateReadApiKeyRequestSchema } },
     },
-  },
-  responses: {
-    201: {
-      description: 'Created API key (rawKey is returned only once)',
-      content: { 'application/json': { schema: CreateApiKeyResponseSchema } },
-    },
-    401: {
-      description: 'Unauthorized',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-})
-
-const deleteApiKeyRoute = createRoute({
-  method: 'delete',
-  path: '/{id}',
-  tags: ['Public API Keys'],
-  summary: 'Revoke a read-only API key',
-  security: [{ FirebaseBearer: [] }],
-  middleware: [requireFirebaseAuth] as const,
-  request: {
-    params: ApiKeyIdParamSchema,
   },
   responses: {
     200: {
-      description: 'Revoked',
-      content: {
-        'application/json': { schema: z.object({ deleted: z.literal(true) }) },
-      },
+      description: 'Updated read-only API key settings',
+      content: { 'application/json': { schema: UserReadApiKeySchema } },
     },
-    404: {
-      description: 'API key not found',
+    400: {
+      description: 'Validation error',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    401: {
+      description: 'Unauthorized',
       content: { 'application/json': { schema: ErrorResponseSchema } },
     },
   },
 })
 
 export const apiKeysRouter = new OpenAPIHono<AppEnv>()
-  .openapi(listApiKeysRoute, async (c) => {
+  .openapi(getReadApiKeyRoute, async (c) => {
     const { uid } = c.get('authUser')
-    const items = await listApiKeysForUser(uid)
-    return c.json({ items }, 200)
+    const apiKey = await getOrCreateUserReadApiKey(uid)
+    return c.json(apiKey, 200)
   })
-  .openapi(createApiKeyRoute, async (c) => {
+  .openapi(updateReadApiKeyOriginsRoute, async (c) => {
     const { uid } = c.get('authUser')
-    const body = c.req.valid('json')
-    const created = await createApiKeyRecord(uid, body)
-    return c.json(created, 201)
-  })
-  .openapi(deleteApiKeyRoute, async (c) => {
-    const { uid } = c.get('authUser')
-    const { id } = c.req.valid('param')
-    const ok = await deleteApiKeyRecord(uid, id)
-    if (!ok) {
-      return c.json(
-        {
-          error: {
-            code: 'NOT_FOUND',
-            message: `API key ${id} was not found.`,
-          },
-        },
-        404,
-      )
-    }
-    return c.json({ deleted: true as const }, 200)
+    const { allowedOrigins } = c.req.valid('json')
+    const updated = await updateUserReadApiKeyOrigins(uid, allowedOrigins)
+    return c.json(updated, 200)
   })
