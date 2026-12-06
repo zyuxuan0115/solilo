@@ -1,0 +1,6 @@
+**/node_modules
+**/dist
+.git
+.firebase
+web/api/.env
+web/api/service-account*.json
