@@ -119,15 +119,90 @@ npm run dev
 ></solilo-timeline>
 ```
 
-或直接通过 HTTP API 拉取公开时间线 JSON：
+可选 CSS 变量（默认自动继承宿主网页字体与深浅色模式）：
+`--solilo-fg`、`--solilo-muted`、`--solilo-surface`、`--solilo-menu-bg`、`--solilo-border`、`--solilo-accent`、`--solilo-radius`。
+
+---
+
+## 公开时间线只读 API（类 Mastodon 调用方式）
+
+你可以使用「设置」里展示的专属固定只读密钥（`slk_...`），在任意脚本、静态博客或前端页面中直接拉取所有设为 **「公开」** 的动态（设为「私密」的动态绝不会被返回）。
+
+- **线上地址**：`GET` https://kate0115.cc/apps/solilo/api/public/timeline
+- **本地调试**：`GET` http://localhost:8787/apps/solilo/api/public/timeline
+
+### 认证传参方式（任选其一）
+
+1. **Mastodon 风格 Bearer Header**：`Authorization: Bearer slk_你的固定只读密钥`
+2. **专用 Header**：`X-Solilo-Key: slk_你的固定只读密钥`
+3. **URL Query 参数**：`?key=slk_你的固定只读密钥`
+
+### 分页查询参数
+
+| 参数名 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `limit` | `integer` (`1`–`100`) | `20` | 单页返回的公开动态条数。 |
+| `cursor` | `string`（可选） | — | 翻页游标；传入上一页返回的 `nextCursor` 即可获取更早一页（为 `null` 时代表已到底）。 |
+
+### 调用示例
+
+**命令行 `curl`：**
 
 ```bash
 curl "https://kate0115.cc/apps/solilo/api/public/timeline?limit=10" \
-  -H "X-Solilo-Key: slk_你的固定只读密钥"
+  -H "Authorization: Bearer slk_你的固定只读密钥"
 ```
 
-可选 CSS 变量（默认自动继承宿主网页字体与深浅色模式）：
-`--solilo-fg`、`--solilo-muted`、`--solilo-surface`、`--solilo-menu-bg`、`--solilo-border`、`--solilo-accent`、`--solilo-radius`。
+**前端 / Node.js `fetch`：**
+
+```ts
+const res = await fetch(
+  'https://kate0115.cc/apps/solilo/api/public/timeline?limit=10',
+  {
+    headers: {
+      Authorization: 'Bearer slk_你的固定只读密钥',
+    },
+  },
+)
+
+const data = await res.json()
+console.log(data.items, data.nextCursor)
+```
+
+> **跨域提示**：如果在 Solilo「设置」中填写了「允许跨域调用的网站白名单」，浏览器端 `fetch` 请求的 `Origin` 需匹配白名单域名；留空则允许任意网站跨域调用（服务端或命令行脚本不受 `Origin` 限制）。
+
+### 返回 JSON 结构
+
+```json
+{
+  "items": [
+    {
+      "id": "pst_m8x9a_9f1e2d3c4b",
+      "content": "深夜独自写点东西，留在自己的时间线上。",
+      "contentWarning": null,
+      "media": [
+        {
+          "id": "med_m8x9a_1f2e3d4c.jpg",
+          "url": "https://kate0115.cc/apps/solilo/api/media/med_m8x9a_1f2e3d4c.jpg?u=...&sig=...",
+          "mimeType": "image/jpeg",
+          "sizeBytes": 245120,
+          "alt": "傍晚窗边的云"
+        }
+      ],
+      "syndications": [
+        {
+          "platform": "mastodon",
+          "acct": "@kate@mastodon.social",
+          "url": "https://mastodon.social/@kate/11348392019283"
+        }
+      ],
+      "createdAt": "2026-12-05T21:00:00.000Z",
+      "updatedAt": "2026-12-05T21:00:01.000Z"
+    }
+  ],
+  "nextCursor": "2026-12-04T18:30:00.000Z"
+}
+```
 
 ---
 

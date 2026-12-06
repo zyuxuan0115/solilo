@@ -115,15 +115,90 @@ Open **Settings (`设置`)** in Solilo to view your permanent read-only API key 
 ></solilo-timeline>
 ```
 
-Or pull JSON directly over HTTP:
+Optional CSS custom properties on `solilo-timeline`:
+`--solilo-fg`, `--solilo-muted`, `--solilo-surface`, `--solilo-menu-bg`, `--solilo-border`, `--solilo-accent`, `--solilo-radius`.
+
+---
+
+## Public Read-Only Timeline API (Mastodon-Style)
+
+You can fetch all **`public`** posts programmatically using the permanent read-only key (`slk_...`) shown in **Settings** (`private` posts are never returned).
+
+- **Production Endpoint**: `GET` https://kate0115.cc/apps/solilo/api/public/timeline
+- **Local Dev Endpoint**: `GET` http://localhost:8787/apps/solilo/api/public/timeline
+
+### Authentication (choose any one)
+
+1. **Mastodon-style Bearer Header**: `Authorization: Bearer slk_your_permanent_readonly_key`
+2. **Dedicated Header**: `X-Solilo-Key: slk_your_permanent_readonly_key`
+3. **URL Query Parameter**: `?key=slk_your_permanent_readonly_key`
+
+### Query Parameters
+
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `limit` | `integer` (`1`–`100`) | `20` | Number of public posts to return per page. |
+| `cursor` | `string` (optional) | — | Pass `nextCursor` from the previous response to fetch the next older page (`null` means end of timeline). |
+
+### Examples
+
+**`curl`:**
 
 ```bash
 curl "https://kate0115.cc/apps/solilo/api/public/timeline?limit=10" \
-  -H "X-Solilo-Key: slk_your_permanent_readonly_key"
+  -H "Authorization: Bearer slk_your_permanent_readonly_key"
 ```
 
-Optional CSS custom properties on `solilo-timeline`:
-`--solilo-fg`, `--solilo-muted`, `--solilo-surface`, `--solilo-menu-bg`, `--solilo-border`, `--solilo-accent`, `--solilo-radius`.
+**JavaScript / TypeScript (`fetch`):**
+
+```ts
+const res = await fetch(
+  'https://kate0115.cc/apps/solilo/api/public/timeline?limit=10',
+  {
+    headers: {
+      Authorization: 'Bearer slk_your_permanent_readonly_key',
+    },
+  },
+)
+
+const data = await res.json()
+console.log(data.items, data.nextCursor)
+```
+
+> **CORS Note**: If you configured an Allowed Origins list in **Settings**, browser `fetch` requests must originate from one of those domains. Leave the list empty to allow cross-origin reads from any website (server-side / CLI requests without an `Origin` header always succeed).
+
+### Response JSON Format
+
+```json
+{
+  "items": [
+    {
+      "id": "pst_m8x9a_9f1e2d3c4b",
+      "content": "Quiet thoughts on my own timeline.",
+      "contentWarning": null,
+      "media": [
+        {
+          "id": "med_m8x9a_1f2e3d4c.jpg",
+          "url": "https://kate0115.cc/apps/solilo/api/media/med_m8x9a_1f2e3d4c.jpg?u=...&sig=...",
+          "mimeType": "image/jpeg",
+          "sizeBytes": 245120,
+          "alt": "Evening clouds by the window"
+        }
+      ],
+      "syndications": [
+        {
+          "platform": "mastodon",
+          "acct": "@kate@mastodon.social",
+          "url": "https://mastodon.social/@kate/11348392019283"
+        }
+      ],
+      "createdAt": "2026-12-05T21:00:00.000Z",
+      "updatedAt": "2026-12-05T21:00:01.000Z"
+    }
+  ],
+  "nextCursor": "2026-12-04T18:30:00.000Z"
+}
+```
 
 ---
 
