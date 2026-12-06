@@ -1,9 +1,13 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import type { SoliloTimelineElement } from '../embed/solilo-timeline'
-import { toPublicPosts } from '../lib/api'
+import {
+  MAX_AVATAR_BYTES,
+  SUPPORTED_IMAGE_MIME_TYPES,
+  toPublicPosts,
+} from '../lib/api'
 import { webEnv } from '../lib/env'
 import { type ThemeChoice } from '../lib/theme'
-import type { Post, UserReadApiKey } from '../types/solilo'
+import type { Post, UserProfile, UserReadApiKey } from '../types/solilo'
 import { ModalDialog } from './ModalDialog'
 
 declare module 'react' {
@@ -143,34 +147,52 @@ function CopyActionButton({ targetId, label }: { targetId: string; label: string
 }
 
 // ---------------------------------------------------------------------------
-// Settings Dialog (Permanent Read-Only Key, Website Embed & Theme)
+// Settings Dialog (Profile & Avatar, Read-Only Key, Website Embed & Theme)
 // ---------------------------------------------------------------------------
 
 interface ApiKeysEmbedDialogProps {
   open: boolean
   posts: Post[]
+  profile: UserProfile | null
   readApiKey: UserReadApiKey | null
   themeChoice: ThemeChoice
   onChangeTheme: (choice: ThemeChoice) => void
   onClose: () => void
+  onUpdateDisplayName: (displayName: string) => Promise<UserProfile>
+  onUploadAvatar: (file: File) => Promise<UserProfile>
+  onDeleteAvatar: () => Promise<UserProfile>
   onUpdateOrigins: (allowedOrigins: string[]) => Promise<UserReadApiKey>
 }
 
 export function ApiKeysEmbedDialog({
   open,
   posts,
+  profile,
   readApiKey,
   themeChoice,
   onChangeTheme,
   onClose,
+  onUpdateDisplayName,
+  onUploadAvatar,
+  onDeleteAvatar,
   onUpdateOrigins,
 }: ApiKeysEmbedDialogProps) {
+  const [nameDraft, setNameDraft] = useState('')
+  const [savingName, setSavingName] = useState(false)
+  const [nameSaved, setNameSaved] = useState(false)
+  const [uploadingAvatar, setUploadingAvatar] = useState(false)
+  const [removingAvatar, setRemovingAvatar] = useState(false)
+  const [profileError, setProfileError] = useState<string | null>(null)
+
   const [originsText, setOriginsText] = useState('')
   const [savingOrigins, setSavingOrigins] = useState(false)
   const [savedNotice, setSavedNotice] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const previewRef = useRef<HTMLElement | null>(null)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+
+  const displayNameInputId = useId()
   const rawKeyCodeId = useId()
   const embedCodeId = useId()
   const curlCodeId = useId()
@@ -185,6 +207,12 @@ export function ApiKeysEmbedDialog({
   }, [])
 
   useEffect(() => {
+    if (profile) {
+      setNameDraft(profile.displayName)
+    }
+  }, [profile, open])
+
+  useEffect(() => {
     if (readApiKey) {
       setOriginsText(readApiKey.allowedOrigins.join(', '))
     }
@@ -193,8 +221,70 @@ export function ApiKeysEmbedDialog({
   useEffect(() => {
     const el = previewRef.current as SoliloTimelineElement | null
     if (!el) return
-    el.previewItems = toPublicPosts(posts)
-  }, [posts, open])
+    const author = profile
+      ? { displayName: profile.displayName, avatarUrl: profile.avatarUrl }
+      : undefined
+    el.previewProfile = author ?? null
+    el.previewItems = toPublicPosts(posts, author)
+  }, [posts, profile, open])
+
+  async function handleSaveDisplayName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmed = nameDraft.trim()
+    if (!trimmed) {
+      setProfileError('用户名不能为空。')
+      return
+    }
+    setProfileError(null)
+    setNameSaved(false)
+    setSavingName(true)
+    try {
+      await onUpdateDisplayName(trimmed)
+      setNameSaved(true)
+      window.setTimeout(() => setNameSaved(false), 2500)
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : '保存用户名失败。')
+    } finally {
+      setSavingName(false)
+    }
+  }
+
+  async function handleAvatarFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    if (!SUPPORTED_IMAGE_MIME_TYPES.has(file.type)) {
+      setProfileError('头像仅支持 JPEG、PNG、WebP 或 GIF 格式。')
+      return
+    }
+    if (file.size === 0 || file.size > MAX_AVATAR_BYTES) {
+      setProfileError('头像图片大小不能超过 5MB。')
+      return
+    }
+
+    setProfileError(null)
+    setUploadingAvatar(true)
+    try {
+      await onUploadAvatar(file)
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : '上传头像失败。')
+    } finally {
+      setUploadingAvatar(false)
+    }
+  }
+
+  async function handleRemoveAvatar() {
+    setProfileError(null)
+    setRemovingAvatar(true)
+    try {
+      await onDeleteAvatar()
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : '移除头像失败。')
+    } finally {
+      setRemovingAvatar(false)
+    }
+  }
 
   async function handleSaveOrigins(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -226,20 +316,100 @@ export function ApiKeysEmbedDialog({
 ></solilo-timeline>`
 
   const restSnippet = `curl "${publicBase}/api/public/timeline?limit=10" \\
-  -H "X-Solilo-Key: ${displayKey}"`
+  -H "Authorization: Bearer ${displayKey}"`
+
+  const avatarInitial = (profile?.displayName?.trim()?.[0] ?? '◌').toUpperCase()
 
   return (
     <ModalDialog
       open={open}
       onClose={onClose}
       title="设置"
-      subtitle="查看你的固定只读密钥、获取个人网站嵌入代码，或切换界面外观主题。"
+      subtitle="管理个人用户名与自定义头像、固定只读密钥、网站嵌入代码及界面主题。"
       maxWidth="44rem"
     >
       <section className="dialog-section">
-        <h3 className="section-heading">1. 你的固定只读 API Key</h3>
+        <h3 className="section-heading">1. 个人资料（用户名与自定义头像）</h3>
         <p className="field-hint">
-          每个账号拥有唯一固定的只读密钥，仅用于读取你设为「公开」的时间线记录。
+          你的用户名与头像会在顶部栏、公开时间线只读 API（<code>profile</code> / <code>author</code>）及网页嵌入组件中同步返回。
+        </p>
+
+        <div className="profile-avatar-editor">
+          <div className="avatar-circle large" aria-hidden="true">
+            {profile?.avatarUrl ? (
+              <img src={profile.avatarUrl} alt="" className="avatar-img" />
+            ) : (
+              <span>{avatarInitial}</span>
+            )}
+          </div>
+
+          <div className="profile-avatar-actions">
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              className="visually-hidden"
+              disabled={uploadingAvatar || removingAvatar}
+              onChange={(e) => void handleAvatarFileChange(e)}
+            />
+            <div className="profile-avatar-btn-row">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={uploadingAvatar || removingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+              >
+                {uploadingAvatar ? '上传中…' : '上传自定义头像'}
+              </button>
+              {profile?.avatarUrl ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={uploadingAvatar || removingAvatar}
+                  onClick={() => void handleRemoveAvatar()}
+                >
+                  {removingAvatar ? '移除中…' : '移除头像'}
+                </button>
+              ) : null}
+            </div>
+            <span className="field-hint">支持 JPEG、PNG、WebP 或 GIF，最大 5MB。</span>
+          </div>
+        </div>
+
+        <form method="post" onSubmit={handleSaveDisplayName} className="origins-config-form">
+          <div className="field-group compact">
+            <label htmlFor={displayNameInputId}>用户名 / 显示昵称</label>
+            <div className="origins-inline-row">
+              <input
+                id={displayNameInputId}
+                name="displayName"
+                type="text"
+                required
+                maxLength={50}
+                value={nameDraft}
+                onChange={(e) => {
+                  setNameDraft(e.target.value)
+                  if (nameSaved) setNameSaved(false)
+                }}
+                placeholder="例如：Kate"
+              />
+              <button
+                type="submit"
+                className="btn btn-secondary btn-sm origins-save-btn"
+                disabled={savingName || !profile}
+              >
+                {savingName ? '保存中…' : nameSaved ? '已保存 ✓' : '保存'}
+              </button>
+            </div>
+          </div>
+          {profileError ? <p className="error-text">{profileError}</p> : null}
+        </form>
+      </section>
+
+      <section className="dialog-section">
+        <h3 className="section-heading">2. 你的固定只读 API Key</h3>
+        <p className="field-hint">
+          每个账号拥有唯一固定的只读密钥，调用公开 API 时会一并返回上面的用户名、头像地址与「公开」动态。
         </p>
 
         <div className="fresh-key-box">
@@ -289,7 +459,7 @@ export function ApiKeysEmbedDialog({
 
       <section className="dialog-section">
         <div className="snippet-header">
-          <h3 className="section-heading">2. 嵌入个人网站（已自动填入你的密钥）</h3>
+          <h3 className="section-heading">3. 嵌入个人网站（已自动填入你的密钥）</h3>
           <CopyActionButton targetId={embedCodeId} label="复制 HTML 代码" />
         </div>
         <p className="field-hint">
@@ -300,7 +470,7 @@ export function ApiKeysEmbedDialog({
         </pre>
 
         <div className="snippet-header">
-          <span className="field-hint">或者直接通过 Web API 拉取 JSON 数据：</span>
+          <span className="field-hint">或者像 Mastodon 一样通过 Bearer Key 拉取 JSON：</span>
           <CopyActionButton targetId={curlCodeId} label="复制 curl 示例" />
         </div>
         <pre className="code-block compact">
@@ -309,14 +479,14 @@ export function ApiKeysEmbedDialog({
       </section>
 
       <section className="dialog-section">
-        <h3 className="section-heading">3. 嵌入组件实时预览（仅展示「公开」状态记录）</h3>
+        <h3 className="section-heading">4. 嵌入组件实时预览（仅展示「公开」状态记录）</h3>
         <div className="widget-preview-frame">
           <solilo-timeline ref={previewRef} limit="5" />
         </div>
       </section>
 
       <section className="dialog-section">
-        <h3 className="section-heading">4. 界面主题偏好</h3>
+        <h3 className="section-heading">5. 界面主题偏好</h3>
         <fieldset className="inline-fieldset">
           <legend className="visually-hidden">选择界面浅色或深色模式</legend>
           <div className="radio-pill-group">

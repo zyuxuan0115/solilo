@@ -1,6 +1,7 @@
 package cc.kate0115.solilo.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import cc.kate0115.solilo.ui.components.ConfirmDeleteDialog
 import cc.kate0115.solilo.ui.components.ImageLightboxDialog
 import cc.kate0115.solilo.ui.components.SettingsDialog
 import cc.kate0115.solilo.ui.components.TimelinePostCard
+import cc.kate0115.solilo.ui.components.UserAvatarBadge
 import cc.kate0115.solilo.ui.theme.LocalSoliloColors
 import cc.kate0115.solilo.util.formatDayHeading
 import cc.kate0115.solilo.util.getLocalDayKey
@@ -113,6 +115,9 @@ fun TimelineWorkspaceScreen(
             containerColor = MaterialTheme.colorScheme.background,
           ),
           title = {
+            val headerName = state.profile?.displayName?.takeIf { it.isNotBlank() }
+              ?: state.userEmail?.takeIf { it.isNotBlank() }
+
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -132,14 +137,28 @@ fun TimelineWorkspaceScreen(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                   )
                 }
-              } else if (!state.userEmail.isNullOrBlank()) {
-                Text(
-                  text = state.userEmail,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = soliloColors.muted,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+              }
+              if (headerName != null) {
+                Row(
+                  modifier = Modifier
+                    .clickable { settingsDialogOpen = true }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  UserAvatarBadge(
+                    avatarUrl = state.profile?.avatarUrl,
+                    displayName = headerName,
+                    size = 24.dp,
+                  )
+                  Text(
+                    text = headerName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = soliloColors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
           },
@@ -332,10 +351,15 @@ fun TimelineWorkspaceScreen(
 
   SettingsDialog(
     open = settingsDialogOpen,
+    profile = state.profile,
+    userEmail = state.userEmail,
     readApiKey = state.readApiKey,
     apiBaseUrl = state.apiBaseUrl,
     themePreference = state.themePreference,
     onDismiss = { settingsDialogOpen = false },
+    onUpdateDisplayName = { name -> viewModel.updateDisplayName(name) },
+    onUploadAvatar = { ctx, uri -> viewModel.uploadAvatar(ctx, uri) },
+    onDeleteAvatar = { viewModel.deleteAvatar() },
     onUpdateOrigins = { origins -> viewModel.updateReadApiKeyOrigins(origins) },
     onUpdateApiBaseUrl = { url -> viewModel.updateApiBaseUrl(url) },
     onChangeTheme = { pref -> viewModel.updateThemePreference(pref) },

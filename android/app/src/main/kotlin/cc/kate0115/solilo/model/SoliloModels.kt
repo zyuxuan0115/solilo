@@ -133,6 +133,18 @@ data class ConnectAccountStartResponse(
 )
 
 @Serializable
+data class UserProfile(
+  val displayName: String,
+  val avatarUrl: String? = null,
+  val updatedAt: String? = null,
+)
+
+@Serializable
+data class UpdateProfileRequest(
+  val displayName: String,
+)
+
+@Serializable
 data class UserReadApiKey(
   val rawKey: String,
   val allowedOrigins: List<String> = emptyList(),

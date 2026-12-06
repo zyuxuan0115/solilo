@@ -19,6 +19,9 @@
 - **Shared Account Across Web & Native Mobile**:
   - **Web (`web/`)**: React 19 + Vite 6 + TypeScript (`Warm Paper` light theme with sakura-pink primary buttons & `Quiet Night` dark theme, plus an offline Local Sandbox preview mode).
   - **Android (`android/`)**: Native Kotlin + Jetpack Compose app (`cc.kate0115.solilo`) sharing the exact same **Firebase Authentication** Email/Password account, timeline, Fediverse bindings (`solilo://oauth-callback` deep-link return), and visual palette.
+- **Custom Profile (Display Name & Avatar)**:
+  - Upload a custom avatar (`JPEG`, `PNG`, `WebP`, `GIF`, up to 5 MB, magic-byte validated) and set a custom username (`displayName`) in **Settings** on both Web and Android.
+  - Automatically rendered in the `<solilo-timeline>` embed widget and returned in the public read-only API (`profile` + per-post `author` + `GET /public/profile`).
 - **Permanent Read-Only API Key & Website Embed Widget**:
   - Every user automatically gets **one fixed read-only key (`slk_...`)** visible anytime in **Settings**, with optional CORS origin allowlisting.
   - Drop the zero-dependency `<solilo-timeline>` Shadow DOM Web Component (`embed.js`, ~4 KB gzipped) into any blog or static site without CSS collisions.
@@ -115,17 +118,18 @@ Open **Settings (`设置`)** in Solilo to view your permanent read-only API key 
 ></solilo-timeline>
 ```
 
-Optional CSS custom properties on `solilo-timeline`:
-`--solilo-fg`, `--solilo-muted`, `--solilo-surface`, `--solilo-menu-bg`, `--solilo-border`, `--solilo-accent`, `--solilo-radius`.
+Optional attributes & CSS custom properties on `solilo-timeline`:
+- Add `hide-profile` (`<solilo-timeline hide-profile ...>`) to hide the top avatar + username header when your page already shows an author card.
+- CSS variables: `--solilo-fg`, `--solilo-muted`, `--solilo-surface`, `--solilo-menu-bg`, `--solilo-border`, `--solilo-accent`, `--solilo-radius`.
 
 ---
 
-## Public Read-Only Timeline API (Mastodon-Style)
+## Public Read-Only Timeline & Profile API (Mastodon-Style)
 
-You can fetch all **`public`** posts programmatically using the permanent read-only key (`slk_...`) shown in **Settings** (`private` posts are never returned).
+You can fetch all **`public`** posts and your public author profile (`displayName` & `avatarUrl`) programmatically using the permanent read-only key (`slk_...`) shown in **Settings** (`private` posts are never returned).
 
-- **Production Endpoint**: `GET` https://kate0115.cc/apps/solilo/api/public/timeline
-- **Local Dev Endpoint**: `GET` http://localhost:8787/apps/solilo/api/public/timeline
+- **Public Timeline Endpoint**: `GET` https://kate0115.cc/apps/solilo/api/public/timeline (local: http://localhost:8787/apps/solilo/api/public/timeline)
+- **Public Profile Only Endpoint**: `GET` https://kate0115.cc/apps/solilo/api/public/profile (local: http://localhost:8787/apps/solilo/api/public/profile)
 
 ### Authentication (choose any one)
 
@@ -162,18 +166,26 @@ const res = await fetch(
 )
 
 const data = await res.json()
-console.log(data.items, data.nextCursor)
+console.log(data.profile, data.items, data.nextCursor)
 ```
 
 > **CORS Note**: If you configured an Allowed Origins list in **Settings**, browser `fetch` requests must originate from one of those domains. Leave the list empty to allow cross-origin reads from any website (server-side / CLI requests without an `Origin` header always succeed).
 
-### Response JSON Format
+### Response JSON Format (`GET /public/timeline`)
 
 ```json
 {
+  "profile": {
+    "displayName": "Kate",
+    "avatarUrl": "https://kate0115.cc/apps/solilo/api/media/avt_m8x9a_7c6b5a4d.png?u=...&sig=..."
+  },
   "items": [
     {
       "id": "pst_m8x9a_9f1e2d3c4b",
+      "author": {
+        "displayName": "Kate",
+        "avatarUrl": "https://kate0115.cc/apps/solilo/api/media/avt_m8x9a_7c6b5a4d.png?u=...&sig=..."
+      },
       "content": "Quiet thoughts on my own timeline.",
       "contentWarning": null,
       "media": [
@@ -199,6 +211,8 @@ console.log(data.items, data.nextCursor)
   "nextCursor": "2026-12-04T18:30:00.000Z"
 }
 ```
+
+> Calling `GET /public/profile` with the same read-only API key returns `{ "displayName": "Kate", "avatarUrl": "https://..." }` directly (`avatarUrl` is `null` if no custom avatar has been uploaded).
 
 ---
 

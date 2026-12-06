@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi'
 import { FediversePlatformSchema } from './account.js'
+import { PublicAuthorSchema } from './profile.js'
 
 export const SoliloVisibilitySchema = z
   .enum(['public', 'private'])
@@ -141,6 +142,7 @@ export const PublicSyndicationSchema = z.object({
 export const PublicPostSchema = z
   .object({
     id: z.string(),
+    author: PublicAuthorSchema,
     content: z.string(),
     contentWarning: z.string().nullable(),
     media: z.array(PostMediaSchema).max(4).default([]),
@@ -154,6 +156,7 @@ export type PublicPost = z.infer<typeof PublicPostSchema>
 
 export const PublicTimelineResponseSchema = z
   .object({
+    profile: PublicAuthorSchema,
     items: z.array(PublicPostSchema),
     nextCursor: z.string().nullable(),
   })

@@ -9,6 +9,7 @@ import { apiKeysRouter } from './routes/apiKeys.js'
 import { healthRouter } from './routes/health.js'
 import { mediaRouter } from './routes/media.js'
 import { postsRouter } from './routes/posts.js'
+import { profileRouter } from './routes/profile.js'
 import { publicTimelineRouter } from './routes/publicTimeline.js'
 import type { AppEnv } from './types.js'
 
@@ -99,13 +100,13 @@ api.onError((err, c) => {
   )
 })
 
-const routes = api
-  .route('/health', healthRouter)
-  .route('/media', mediaRouter)
-  .route('/posts', postsRouter)
-  .route('/accounts', accountsRouter)
-  .route('/api-keys', apiKeysRouter)
-  .route('/public', publicTimelineRouter)
+api.route('/health', healthRouter)
+api.route('/profile', profileRouter)
+api.route('/media', mediaRouter)
+api.route('/posts', postsRouter)
+api.route('/accounts', accountsRouter)
+api.route('/api-keys', apiKeysRouter)
+api.route('/public', publicTimelineRouter)
 
 const openApiJsonPath = `${basePrefix}/openapi.json`
 
@@ -130,4 +131,3 @@ api.get(
 )
 
 export const app = api
-export type AppType = typeof routes

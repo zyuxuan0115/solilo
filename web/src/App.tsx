@@ -26,6 +26,7 @@ import type {
   Post,
   PostMedia,
   UpdatePostInput,
+  UserProfile,
   UserReadApiKey,
 } from './types/solilo'
 
@@ -41,6 +42,7 @@ export function App() {
   const [loadingPosts, setLoadingPosts] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
+  const [profile, setProfile] = useState<UserProfile | null>(null)
   const [readApiKey, setReadApiKey] = useState<UserReadApiKey | null>(null)
   const [filter, setFilter] = useState<VisibilityFilter>('all')
 
@@ -110,11 +112,13 @@ export function App() {
   const loadWorkspace = useCallback(async (activeClient: SoliloClient) => {
     setLoadingPosts(true)
     try {
-      const [postPage, accList, keyInfo] = await Promise.all([
+      const [userProf, postPage, accList, keyInfo] = await Promise.all([
+        activeClient.getProfile(),
         activeClient.listPosts({ limit: 25 }),
         activeClient.listAccounts(),
         activeClient.getReadApiKey(),
       ])
+      setProfile(userProf)
       setPosts(postPage.items)
       setNextCursor(postPage.nextCursor)
       setAccounts(accList)
@@ -131,6 +135,7 @@ export function App() {
 
   useEffect(() => {
     if (!client) {
+      setProfile(null)
       setPosts([])
       setAccounts([])
       setReadApiKey(null)
@@ -219,6 +224,27 @@ export function App() {
     setAccounts((prev) => prev.filter((a) => a.id !== accountId))
   }
 
+  async function handleUpdateDisplayName(displayName: string) {
+    if (!client) throw new Error('未登录')
+    const updated = await client.updateDisplayName(displayName)
+    setProfile(updated)
+    return updated
+  }
+
+  async function handleUploadAvatar(file: File) {
+    if (!client) throw new Error('未登录')
+    const updated = await client.uploadAvatar(file)
+    setProfile(updated)
+    return updated
+  }
+
+  async function handleDeleteAvatar() {
+    if (!client) throw new Error('未登录')
+    const updated = await client.deleteAvatar()
+    setProfile(updated)
+    return updated
+  }
+
   async function handleUpdateReadKeyOrigins(allowedOrigins: string[]) {
     if (!client) throw new Error('未登录')
     const updated = await client.updateReadApiKeyOrigins(allowedOrigins)
@@ -276,10 +302,21 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="top-bar-brand">
-          <span className="brand-mark" aria-hidden="true">
-            ◌
-          </span>
-          <span className="brand-name">Solilo</span>
+          <button
+            type="button"
+            className="profile-brand-btn"
+            onClick={() => setEmbedModalOpen(true)}
+            title="点击打开设置修改头像与用户名"
+          >
+            <span className="avatar-circle small" aria-hidden="true">
+              {profile?.avatarUrl ? (
+                <img src={profile.avatarUrl} alt="" className="avatar-img" />
+              ) : (
+                <span>{(profile?.displayName?.trim()?.[0] ?? '◌').toUpperCase()}</span>
+              )}
+            </span>
+            <span className="brand-name">{profile?.displayName || 'Solilo'}</span>
+          </button>
           {client.mode === 'sandbox' ? (
             <span className="mode-pill" title="数据仅保存在当前浏览器 localStorage">
               本地预览
@@ -425,10 +462,14 @@ export function App() {
       <ApiKeysEmbedDialog
         open={embedModalOpen}
         posts={posts}
+        profile={profile}
         readApiKey={readApiKey}
         themeChoice={themeChoice}
         onChangeTheme={handleThemeChange}
         onClose={() => setEmbedModalOpen(false)}
+        onUpdateDisplayName={handleUpdateDisplayName}
+        onUploadAvatar={handleUploadAvatar}
+        onDeleteAvatar={handleDeleteAvatar}
         onUpdateOrigins={handleUpdateReadKeyOrigins}
       />
 

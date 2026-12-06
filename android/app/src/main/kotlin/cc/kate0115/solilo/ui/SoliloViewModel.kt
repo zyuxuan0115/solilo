@@ -21,6 +21,7 @@ import cc.kate0115.solilo.model.PostMediaAttachmentInput
 import cc.kate0115.solilo.model.SoliloVisibility
 import cc.kate0115.solilo.model.ThemePreference
 import cc.kate0115.solilo.model.UpdatePostRequest
+import cc.kate0115.solilo.model.UserProfile
 import cc.kate0115.solilo.model.UserReadApiKey
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -61,6 +62,7 @@ data class SoliloUiState(
   val loadingWorkspace: Boolean = false,
   val loadingMore: Boolean = false,
   val accounts: List<ConnectedAccount> = emptyList(),
+  val profile: UserProfile? = null,
   val readApiKey: UserReadApiKey? = null,
   val filter: VisibilityFilter = VisibilityFilter.ALL,
   val banner: StatusBanner? = null,
@@ -97,7 +99,13 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
       refreshWorkspace()
     } else if (currentUser == null && !_uiState.value.isSandbox) {
       _uiState.update {
-        it.copy(posts = emptyList(), accounts = emptyList(), readApiKey = null, nextCursor = null)
+        it.copy(
+          posts = emptyList(),
+          accounts = emptyList(),
+          profile = null,
+          readApiKey = null,
+          nextCursor = null,
+        )
       }
     }
   }
@@ -164,6 +172,7 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
           isSandbox = false,
           posts = emptyList(),
           accounts = emptyList(),
+          profile = null,
           readApiKey = null,
           nextCursor = null,
         )
@@ -180,12 +189,14 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
       try {
         val postsRes = repo.listPosts(limit = 25)
         val accountsRes = repo.listAccounts()
+        val profileRes = repo.getProfile()
         val keyRes = repo.getReadApiKey()
         _uiState.update {
           it.copy(
             posts = postsRes.items,
             nextCursor = postsRes.nextCursor,
             accounts = accountsRes,
+            profile = profileRes,
             readApiKey = keyRes,
           )
         }
@@ -346,6 +357,27 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
     val repo = activeRepo() ?: throw IllegalStateException("未登录")
     val updated = repo.updateReadApiKeyOrigins(allowedOrigins)
     _uiState.update { it.copy(readApiKey = updated) }
+    return updated
+  }
+
+  suspend fun updateDisplayName(displayName: String): UserProfile {
+    val repo = activeRepo() ?: throw IllegalStateException("未登录")
+    val updated = repo.updateDisplayName(displayName)
+    _uiState.update { it.copy(profile = updated) }
+    return updated
+  }
+
+  suspend fun uploadAvatar(context: Context, uri: Uri): UserProfile {
+    val repo = activeRepo() ?: throw IllegalStateException("未登录")
+    val updated = repo.uploadAvatar(context, uri)
+    _uiState.update { it.copy(profile = updated) }
+    return updated
+  }
+
+  suspend fun deleteAvatar(): UserProfile {
+    val repo = activeRepo() ?: throw IllegalStateException("未登录")
+    val updated = repo.deleteAvatar()
+    _uiState.update { it.copy(profile = updated) }
     return updated
   }
 

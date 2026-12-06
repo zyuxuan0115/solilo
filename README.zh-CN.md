@@ -23,6 +23,9 @@
 - **跨端共享同一账号密码（Web + Android + iOS）**：
   - **Web 端 (`web/`)**：React 19 + Vite 6 + TypeScript，内置「浅色纸张」（暖白底色 + 樱花浅粉按钮）与「深色静夜」两套主题，并提供免配置的本地沙盒预览模式。
   - **Android 端 (`android/`)**：原生 Kotlin + Jetpack Compose 客户端（`cc.kate0115.solilo`），与 Web 共用同一套 **Firebase Authentication** 邮箱密码与后端 API，支持系统免权限选图与 `solilo://oauth-callback` 联邦授权自动跳回。
+- **自定义个人资料（用户名与头像）**：
+  - 在 Web 或 Android 端的「设置」中可随时修改 **用户名（`displayName`）** 并上传 **自定义头像**（支持 `JPEG` / `PNG` / `WebP` / `GIF`，上限 5MB，后端校验文件头 Magic Bytes）。
+  - 头像与用户名会自动展示在时间线顶栏与 `<solilo-timeline>` 网页嵌入组件中，并在调用公开只读 API 时一并返回（顶层 `profile`、单条 `author` 以及独立接口 `GET /public/profile`）。
 - **唯一固定只读 API Key 与个人网站嵌入组件**：
   - 每个用户拥有一把**永久固定的只读密钥（`slk_...`）**，打开「设置」即可随时查看、复制并可选配置跨域白名单，无需反复生成新密钥。
   - 构建产物自带零依赖的原生 Shadow DOM 组件 `embed.js`（`<solilo-timeline>`，gzip 仅约 4 KB），两行代码即可嵌入个人网站且不污染宿主样式。
@@ -119,17 +122,18 @@ npm run dev
 ></solilo-timeline>
 ```
 
-可选 CSS 变量（默认自动继承宿主网页字体与深浅色模式）：
-`--solilo-fg`、`--solilo-muted`、`--solilo-surface`、`--solilo-menu-bg`、`--solilo-border`、`--solilo-accent`、`--solilo-radius`。
+可选属性与 CSS 变量（默认自动继承宿主网页字体与深浅色模式）：
+- 若宿主网页已有作者栏，可添加 `hide-profile` 属性（`<solilo-timeline hide-profile ...>`）隐藏组件顶部的头像与用户名。
+- CSS 变量：`--solilo-fg`、`--solilo-muted`、`--solilo-surface`、`--solilo-menu-bg`、`--solilo-border`、`--solilo-accent`、`--solilo-radius`。
 
 ---
 
-## 公开时间线只读 API（类 Mastodon 调用方式）
+## 公开时间线与作者资料只读 API（类 Mastodon 调用方式）
 
-你可以使用「设置」里展示的专属固定只读密钥（`slk_...`），在任意脚本、静态博客或前端页面中直接拉取所有设为 **「公开」** 的动态（设为「私密」的动态绝不会被返回）。
+你可以使用「设置」里展示的专属固定只读密钥（`slk_...`），在任意脚本、静态博客或前端页面中直接拉取所有设为 **「公开」** 的动态以及你的 **用户名与自定义头像地址**（设为「私密」的动态绝不会被返回）。
 
-- **线上地址**：`GET` https://kate0115.cc/apps/solilo/api/public/timeline
-- **本地调试**：`GET` http://localhost:8787/apps/solilo/api/public/timeline
+- **公开时间线（含作者资料）**：`GET` https://kate0115.cc/apps/solilo/api/public/timeline （本地调试：http://localhost:8787/apps/solilo/api/public/timeline）
+- **仅拉取公开作者资料**：`GET` https://kate0115.cc/apps/solilo/api/public/profile （本地调试：http://localhost:8787/apps/solilo/api/public/profile）
 
 ### 认证传参方式（任选其一）
 
@@ -166,18 +170,26 @@ const res = await fetch(
 )
 
 const data = await res.json()
-console.log(data.items, data.nextCursor)
+console.log(data.profile, data.items, data.nextCursor)
 ```
 
 > **跨域提示**：如果在 Solilo「设置」中填写了「允许跨域调用的网站白名单」，浏览器端 `fetch` 请求的 `Origin` 需匹配白名单域名；留空则允许任意网站跨域调用（服务端或命令行脚本不受 `Origin` 限制）。
 
-### 返回 JSON 结构
+### 返回 JSON 结构（`GET /public/timeline`）
 
 ```json
 {
+  "profile": {
+    "displayName": "Kate",
+    "avatarUrl": "https://kate0115.cc/apps/solilo/api/media/avt_m8x9a_7c6b5a4d.png?u=...&sig=..."
+  },
   "items": [
     {
       "id": "pst_m8x9a_9f1e2d3c4b",
+      "author": {
+        "displayName": "Kate",
+        "avatarUrl": "https://kate0115.cc/apps/solilo/api/media/avt_m8x9a_7c6b5a4d.png?u=...&sig=..."
+      },
       "content": "深夜独自写点东西，留在自己的时间线上。",
       "contentWarning": null,
       "media": [
@@ -203,6 +215,8 @@ console.log(data.items, data.nextCursor)
   "nextCursor": "2026-12-04T18:30:00.000Z"
 }
 ```
+
+> 使用同一把只读密钥调用 `GET /public/profile` 时，将直接返回 `{ "displayName": "Kate", "avatarUrl": "https://..." }`（未上传自定义头像时 `avatarUrl` 为 `null`）。
 
 ---
 

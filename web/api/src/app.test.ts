@@ -30,6 +30,8 @@ describe('Solilo API skeleton', () => {
     }
     assert.equal(spec.openapi, '3.1.0')
     assert.ok('/apps/solilo/api/health' in spec.paths)
+    assert.ok('/apps/solilo/api/profile' in spec.paths)
+    assert.ok('/apps/solilo/api/profile/avatar' in spec.paths)
     assert.ok('/apps/solilo/api/media' in spec.paths)
     assert.ok('/apps/solilo/api/media/{id}' in spec.paths)
     assert.ok('/apps/solilo/api/posts' in spec.paths)
@@ -37,6 +39,7 @@ describe('Solilo API skeleton', () => {
     assert.ok('/apps/solilo/api/accounts/mastodon/connect' in spec.paths)
     assert.ok('/apps/solilo/api/accounts/misskey/connect' in spec.paths)
     assert.ok('/apps/solilo/api/api-keys' in spec.paths)
+    assert.ok('/apps/solilo/api/public/profile' in spec.paths)
     assert.ok('/apps/solilo/api/public/timeline' in spec.paths)
   })
 
@@ -50,6 +53,10 @@ describe('Solilo API skeleton', () => {
   it('protects authenticated timeline and media upload endpoints with 401 when token is missing', async () => {
     const resPosts = await app.request('/apps/solilo/api/posts')
     assert.equal(resPosts.status, 401)
+    const resProfile = await app.request('/apps/solilo/api/profile')
+    assert.equal(resProfile.status, 401)
+    const resAvatar = await app.request('/apps/solilo/api/profile/avatar', { method: 'POST' })
+    assert.equal(resAvatar.status, 401)
     const resMedia = await app.request('/apps/solilo/api/media', { method: 'POST' })
     assert.equal(resMedia.status, 401)
     const resRetry = await app.request(
@@ -66,11 +73,14 @@ describe('Solilo API skeleton', () => {
     assert.equal(res.status, 403)
   })
 
-  it('protects public embed timeline endpoint with 401 when API key is missing', async () => {
+  it('protects public embed timeline and profile endpoints with 401 when API key is missing', async () => {
     const res = await app.request('/apps/solilo/api/public/timeline')
     assert.equal(res.status, 401)
     const body = (await res.json()) as { error: { code: string } }
     assert.equal(body.error.code, 'MISSING_API_KEY')
+
+    const resProfile = await app.request('/apps/solilo/api/public/profile')
+    assert.equal(resProfile.status, 401)
   })
 
   it('encrypts/decrypts tokens, hashes API keys, and signs media URLs', () => {

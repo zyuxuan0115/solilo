@@ -6,8 +6,10 @@ import type {
   Post,
   PostMedia,
   PostMediaMimeType,
+  PublicAuthor,
   PublicPost,
   UpdatePostInput,
+  UserProfile,
   UserReadApiKey,
 } from '../types/solilo'
 import { webEnv } from './env'
@@ -15,6 +17,7 @@ import { getClientAuth } from './firebase'
 
 export const MAX_PHOTOS_PER_POST = 4
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024
 export const SUPPORTED_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<PostMediaMimeType>([
   'image/jpeg',
   'image/png',
@@ -24,6 +27,10 @@ export const SUPPORTED_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set<PostMedia
 
 export interface SoliloClient {
   readonly mode: 'cloud' | 'sandbox'
+  getProfile(): Promise<UserProfile>
+  updateDisplayName(displayName: string): Promise<UserProfile>
+  uploadAvatar(file: File): Promise<UserProfile>
+  deleteAvatar(): Promise<UserProfile>
   listPosts(params?: { limit?: number; cursor?: string }): Promise<PaginatedResponse<Post>>
   uploadMedia(file: File, alt?: string): Promise<PostMedia>
   createPost(input: CreatePostInput): Promise<Post>
@@ -76,6 +83,28 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 export function createCloudSoliloClient(): SoliloClient {
   return {
     mode: 'cloud',
+    getProfile() {
+      return apiFetch<UserProfile>('/profile')
+    },
+    updateDisplayName(displayName) {
+      return apiFetch<UserProfile>('/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ displayName }),
+      })
+    },
+    uploadAvatar(file) {
+      const form = new FormData()
+      form.append('file', file)
+      return apiFetch<UserProfile>('/profile/avatar', {
+        method: 'POST',
+        body: form,
+      })
+    },
+    deleteAvatar() {
+      return apiFetch<UserProfile>('/profile/avatar', {
+        method: 'DELETE',
+      })
+    },
     async listPosts(params) {
       const search = new URLSearchParams()
       if (params?.limit) search.set('limit', String(params.limit))
@@ -155,6 +184,7 @@ export function createCloudSoliloClient(): SoliloClient {
 // ---------------------------------------------------------------------------
 
 interface SandboxState {
+  profile: UserProfile
   posts: Post[]
   accounts: ConnectedAccount[]
   readApiKey: UserReadApiKey
@@ -180,6 +210,11 @@ function defaultSandboxState(): SandboxState {
   const yesterday = new Date(now - 26 * 3600 * 1000).toISOString()
 
   return {
+    profile: {
+      displayName: 'Kate',
+      avatarUrl: null,
+      updatedAt: yesterday,
+    },
     accounts: [
       {
         id: 'mastodon_mastodon.social_demo',
@@ -268,7 +303,16 @@ function loadSandbox(): SandboxState {
         parsed.readApiKey && typeof parsed.readApiKey.rawKey === 'string'
           ? parsed.readApiKey
           : createDefaultSandboxReadKey(new Date().toISOString())
+      const ensuredProfile: UserProfile =
+        parsed.profile && typeof parsed.profile.displayName === 'string'
+          ? parsed.profile
+          : {
+              displayName: 'Kate',
+              avatarUrl: null,
+              updatedAt: new Date().toISOString(),
+            }
       const normalized: SandboxState = {
+        profile: ensuredProfile,
         accounts: parsed.accounts ?? [],
         readApiKey: ensuredKey,
         posts: (parsed.posts ?? []).map((p) => ({
@@ -276,7 +320,7 @@ function loadSandbox(): SandboxState {
           media: Array.isArray(p.media) ? p.media : [],
         })),
       }
-      if (!parsed.readApiKey) {
+      if (!parsed.readApiKey || !parsed.profile) {
         saveSandbox(normalized)
       }
       return normalized
@@ -333,11 +377,12 @@ async function fileToSandboxDataUrl(file: File): Promise<string> {
   }
 }
 
-export function toPublicPosts(posts: Post[]): PublicPost[] {
+export function toPublicPosts(posts: Post[], author?: PublicAuthor): PublicPost[] {
   return posts
     .filter((p) => p.visibility === 'public')
     .map((p) => ({
       id: p.id,
+      author,
       content: p.content,
       contentWarning: p.contentWarning,
       media: p.media ?? [],
@@ -356,6 +401,48 @@ export function toPublicPosts(posts: Post[]): PublicPost[] {
 export function createSandboxSoliloClient(): SoliloClient {
   return {
     mode: 'sandbox',
+    async getProfile() {
+      return loadSandbox().profile
+    },
+    async updateDisplayName(displayName) {
+      const trimmed = displayName.trim().slice(0, 50)
+      if (!trimmed) throw new Error('用户名不能为空。')
+      const state = loadSandbox()
+      state.profile = {
+        ...state.profile,
+        displayName: trimmed,
+        updatedAt: new Date().toISOString(),
+      }
+      saveSandbox(state)
+      return state.profile
+    },
+    async uploadAvatar(file) {
+      if (!SUPPORTED_IMAGE_MIME_TYPES.has(file.type)) {
+        throw new Error('头像仅支持 JPEG、PNG、WebP 或 GIF 格式。')
+      }
+      if (file.size === 0 || file.size > MAX_AVATAR_BYTES) {
+        throw new Error('头像图片大小需在 1B 到 5MB 之间。')
+      }
+      const dataUrl = await fileToSandboxDataUrl(file)
+      const state = loadSandbox()
+      state.profile = {
+        ...state.profile,
+        avatarUrl: dataUrl,
+        updatedAt: new Date().toISOString(),
+      }
+      saveSandbox(state)
+      return state.profile
+    },
+    async deleteAvatar() {
+      const state = loadSandbox()
+      state.profile = {
+        ...state.profile,
+        avatarUrl: null,
+        updatedAt: new Date().toISOString(),
+      }
+      saveSandbox(state)
+      return state.profile
+    },
     async listPosts(params) {
       const state = loadSandbox()
       const sorted = [...state.posts].sort((a, b) => b.createdAt.localeCompare(a.createdAt))

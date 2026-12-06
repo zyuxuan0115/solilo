@@ -3,8 +3,13 @@ package cc.kate0115.solilo.ui.components
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +17,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -43,6 +51,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -53,6 +62,7 @@ import cc.kate0115.solilo.model.ConnectedAccount
 import cc.kate0115.solilo.model.FediversePlatform
 import cc.kate0115.solilo.model.PostMedia
 import cc.kate0115.solilo.model.ThemePreference
+import cc.kate0115.solilo.model.UserProfile
 import cc.kate0115.solilo.model.UserReadApiKey
 import cc.kate0115.solilo.ui.theme.LocalSoliloColors
 import coil.compose.AsyncImage
@@ -65,6 +75,41 @@ private fun copyPlainText(context: Context, label: String, value: String): Boole
     cm.setPrimaryClip(ClipData.newPlainText(label, value))
     true
   }.getOrDefault(false)
+}
+
+@Composable
+fun UserAvatarBadge(
+  avatarUrl: String?,
+  displayName: String?,
+  size: Dp = 28.dp,
+) {
+  val soliloColors = LocalSoliloColors.current
+  val initial = displayName?.trim()?.firstOrNull()?.uppercaseChar()?.toString() ?: "◌"
+
+  Box(
+    modifier = Modifier
+      .size(size)
+      .clip(CircleShape)
+      .background(soliloColors.subtleSurface)
+      .border(1.dp, soliloColors.border, CircleShape),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (!avatarUrl.isNullOrBlank()) {
+      AsyncImage(
+        model = avatarUrl,
+        contentDescription = displayName ?: "头像",
+        contentScale = ContentScale.Crop,
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else {
+      Text(
+        text = initial,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+      )
+    }
+  }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -263,10 +308,15 @@ fun AccountsDialog(
 @Composable
 fun SettingsDialog(
   open: Boolean,
+  profile: UserProfile?,
+  userEmail: String?,
   readApiKey: UserReadApiKey?,
   apiBaseUrl: String,
   themePreference: ThemePreference,
   onDismiss: () -> Unit,
+  onUpdateDisplayName: suspend (String) -> UserProfile,
+  onUploadAvatar: suspend (Context, Uri) -> UserProfile,
+  onDeleteAvatar: suspend () -> UserProfile,
   onUpdateOrigins: suspend (List<String>) -> UserReadApiKey,
   onUpdateApiBaseUrl: (String) -> Unit,
   onChangeTheme: (ThemePreference) -> Unit,
@@ -277,6 +327,14 @@ fun SettingsDialog(
   val scope = rememberCoroutineScope()
   val soliloColors = LocalSoliloColors.current
 
+  var displayNameDraft by remember(profile?.displayName, open) {
+    mutableStateOf(profile?.displayName ?: userEmail?.substringBefore('@').orEmpty())
+  }
+  var savingProfile by remember { mutableStateOf(false) }
+  var profileSaved by remember { mutableStateOf(false) }
+  var avatarBusy by remember { mutableStateOf(false) }
+  var profileError by remember { mutableStateOf<String?>(null) }
+
   var originsDraft by remember(readApiKey, open) {
     mutableStateOf(readApiKey?.allowedOrigins?.joinToString(", ").orEmpty())
   }
@@ -285,6 +343,24 @@ fun SettingsDialog(
   var originsSaved by remember { mutableStateOf(false) }
   var copiedSlot by remember { mutableStateOf<String?>(null) }
   var errorText by remember { mutableStateOf<String?>(null) }
+
+  val avatarPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { pickedUri ->
+    if (pickedUri != null) {
+      scope.launch {
+        avatarBusy = true
+        profileError = null
+        try {
+          onUploadAvatar(context, pickedUri)
+        } catch (e: Exception) {
+          profileError = e.message ?: "上传头像失败。"
+        } finally {
+          avatarBusy = false
+        }
+      }
+    }
+  }
 
   LaunchedEffect(copiedSlot) {
     if (copiedSlot != null) {
@@ -336,9 +412,130 @@ fun SettingsDialog(
           TextButton(onClick = onDismiss) { Text("关闭") }
         }
 
-        // 1. Permanent Read-Only API Key
+        // 1. User Profile (Display Name & Custom Avatar)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          Text(
+            text = "1. 个人资料（用户名与自定义头像）",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "用户名与自定义头像会显示在时间线顶栏、网页嵌入组件，并随公开只读 API 一并返回。",
+            style = MaterialTheme.typography.bodySmall,
+            color = soliloColors.muted,
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            UserAvatarBadge(
+              avatarUrl = profile?.avatarUrl,
+              displayName = profile?.displayName ?: displayNameDraft,
+              size = 56.dp,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                OutlinedButton(
+                  onClick = {
+                    avatarPickerLauncher.launch(
+                      PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                    )
+                  },
+                  enabled = !avatarBusy,
+                  contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                  Text(if (avatarBusy) "处理中…" else "上传自定义头像")
+                }
+                if (!profile?.avatarUrl.isNullOrBlank()) {
+                  TextButton(
+                    onClick = {
+                      scope.launch {
+                        avatarBusy = true
+                        profileError = null
+                        try {
+                          onDeleteAvatar()
+                        } catch (e: Exception) {
+                          profileError = e.message ?: "移除头像失败。"
+                        } finally {
+                          avatarBusy = false
+                        }
+                      }
+                    },
+                    enabled = !avatarBusy,
+                  ) {
+                    Text("移除头像", color = MaterialTheme.colorScheme.error)
+                  }
+                }
+              }
+              Text(
+                text = "支持 JPEG / PNG / WebP / GIF，最大 5MB",
+                style = MaterialTheme.typography.labelSmall,
+                color = soliloColors.muted,
+              )
+            }
+          }
+
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            OutlinedTextField(
+              value = displayNameDraft,
+              onValueChange = {
+                displayNameDraft = it.take(50)
+                profileSaved = false
+                if (profileError != null) profileError = null
+              },
+              modifier = Modifier.weight(1f),
+              singleLine = true,
+              label = { Text("用户名 / 显示昵称") },
+              shape = RoundedCornerShape(10.dp),
+            )
+            OutlinedButton(
+              onClick = {
+                val trimmed = displayNameDraft.trim()
+                if (trimmed.isEmpty()) {
+                  profileError = "用户名不能为空。"
+                  return@OutlinedButton
+                }
+                scope.launch {
+                  savingProfile = true
+                  profileError = null
+                  try {
+                    onUpdateDisplayName(trimmed)
+                    profileSaved = true
+                  } catch (e: Exception) {
+                    profileError = e.message ?: "保存用户名失败。"
+                  } finally {
+                    savingProfile = false
+                  }
+                }
+              },
+              enabled = !savingProfile && displayNameDraft.isNotBlank(),
+            ) {
+              Text(if (savingProfile) "保存中…" else if (profileSaved) "已保存 ✓" else "保存")
+            }
+          }
+
+          if (!profileError.isNullOrBlank()) {
+            Text(
+              text = profileError!!,
+              color = MaterialTheme.colorScheme.error,
+              style = MaterialTheme.typography.bodySmall,
+            )
+          }
+        }
+
+        HorizontalDivider(color = soliloColors.border)
+
+        // 2. Permanent Read-Only API Key
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("1. 你的固定只读 API Key", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+          Text("2. 你的固定只读 API Key", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
           Text(
             text = "与 Web 端相同的唯一固定只读密钥，用于个人网站读取「公开」时间线。",
             style = MaterialTheme.typography.bodySmall,
@@ -425,14 +622,14 @@ fun SettingsDialog(
 
         HorizontalDivider(color = soliloColors.border)
 
-        // 2. Website Embed Snippet
+        // 3. Website Embed Snippet
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text("2. 个人网站嵌入代码", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("3. 个人网站嵌入代码", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             OutlinedButton(
               onClick = {
                 if (copyPlainText(context, "Solilo Embed HTML", htmlSnippet)) {
@@ -462,9 +659,9 @@ fun SettingsDialog(
 
         HorizontalDivider(color = soliloColors.border)
 
-        // 3. Theme Preference
+        // 4. Theme Preference
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("3. 界面主题偏好", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+          Text("4. 界面主题偏好", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
           FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ThemePreference.entries.forEach { option ->
               FilterChip(
@@ -478,9 +675,9 @@ fun SettingsDialog(
 
         HorizontalDivider(color = soliloColors.border)
 
-        // 4. API Endpoint Switcher
+        // 5. API Endpoint Switcher
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Text("4. 后端 API 地址", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+          Text("5. 后端 API 地址", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
           FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(
               selected = serverDraft == ApiEndpoints.EMULATOR_LOCAL_API,

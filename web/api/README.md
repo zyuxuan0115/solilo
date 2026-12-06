@@ -11,6 +11,7 @@ TypeScript + **Hono** + **Zod OpenAPI 3.1** + **Firebase Admin (Auth, Cloud Fire
 - **Unified Multi-Platform Endpoints** (Web, Android, iOS):
   - `GET /posts`, `POST /posts` (up to 500 chars + up to 4 photos), `PATCH /posts/{id}`, `DELETE /posts/{id}`
   - `POST /posts/{id}/deliveries/{accountId}/retry`: Single-instance retry when a remote Mastodon/Misskey server was down
+  - `GET /profile`, `PATCH /profile`, `POST /profile/avatar`, `DELETE /profile/avatar`: User display name and custom avatar (`<= 5MB`, magic-byte validated)
   - `POST /media` & `GET /media/{id}`: Magic-byte validated image upload to Firebase Cloud Storage & HMAC-signed immutable streaming
 - **Dynamic Multi-Instance Fediverse Integration**:
   - **Mastodon**: Per-instance dynamic OAuth 2.0 app registration (`/api/v1/apps`), media upload (`/api/v2/media`), token encryption (`AES-256-GCM`), and status publishing (`/api/v1/statuses`).
@@ -18,7 +19,7 @@ TypeScript + **Hono** + **Zod OpenAPI 3.1** + **Firebase Admin (Auth, Cloud Fire
   - Supports both web redirects and mobile deep-link callbacks (`solilo://oauth-callback` when `client: "android"`).
 - **Permanent Per-User Read-Only API Key & Public Timeline**:
   - `GET /api-keys` initializes once and returns the user's permanent read-only key (`slk_...`); `PATCH /api-keys` updates optional `allowedOrigins`.
-  - `GET /public/timeline` serves public updates with an in-memory TTL cache (automatically invalidated on post updates/retries/deletes).
+  - `GET /public/timeline` & `GET /public/profile` serve public updates along with the author's `displayName` and `avatarUrl` (with an in-memory TTL cache automatically invalidated on post or profile updates).
 
 ## Quick Start
 

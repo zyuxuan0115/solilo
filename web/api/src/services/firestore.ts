@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { env } from '../config/env.js'
-import { getDb, getStorageBucket } from '../config/firebase.js'
+import { getDb, getFirebaseAuth, getStorageBucket } from '../config/firebase.js'
 import type { ConnectedAccount, FediversePlatform } from '../schemas/account.js'
 import type { UserReadApiKey } from '../schemas/apiKey.js'
+import type { PublicAuthor, UserProfile } from '../schemas/profile.js'
 import type {
   DeliveryReceipt,
   FediverseVisibility,
@@ -51,6 +52,12 @@ export interface StoredMediaRecord extends PostMedia {
   createdAt: string
 }
 
+interface StoredUserProfileField {
+  displayName: string
+  avatarMediaId: string | null
+  updatedAt: string
+}
+
 interface StoredUserReadApiKeyField {
   encryptedRawKey: string
   keyHash: string
@@ -76,6 +83,170 @@ function normalizeStoredPost(raw: Post): Post {
     ...raw,
     media: Array.isArray(raw.media) ? raw.media : [],
     deliveries: Array.isArray(raw.deliveries) ? raw.deliveries : [],
+  }
+}
+
+// ---------------------------------------------------------------------------
+// User Profile (Display Name & Custom Avatar)
+// ---------------------------------------------------------------------------
+
+async function deriveFallbackDisplayName(
+  uid: string,
+  fallbackEmail?: string | null,
+): Promise<string> {
+  if (fallbackEmail && fallbackEmail.includes('@')) {
+    const prefix = fallbackEmail.split('@')[0]?.trim()
+    if (prefix) return prefix.slice(0, 50)
+  }
+  try {
+    const record = await getFirebaseAuth().getUser(uid)
+    if (record.displayName?.trim()) return record.displayName.trim().slice(0, 50)
+    if (record.email && record.email.includes('@')) {
+      const prefix = record.email.split('@')[0]?.trim()
+      if (prefix) return prefix.slice(0, 50)
+    }
+  } catch {
+    // Fall back to default label if user record lookup fails
+  }
+  return 'Solilo'
+}
+
+export async function getUserProfile(
+  uid: string,
+  fallbackEmail?: string | null,
+): Promise<UserProfile> {
+  const snap = await userDoc(uid).get()
+  const stored = (snap.data() as { profile?: StoredUserProfileField } | undefined)?.profile
+  const displayName =
+    stored?.displayName?.trim() || (await deriveFallbackDisplayName(uid, fallbackEmail))
+  const avatarUrl = stored?.avatarMediaId ? buildMediaPublicUrl(uid, stored.avatarMediaId) : null
+
+  return {
+    displayName,
+    avatarUrl,
+    updatedAt: stored?.updatedAt ?? null,
+  }
+}
+
+export async function updateUserDisplayName(
+  uid: string,
+  displayName: string,
+  fallbackEmail?: string | null,
+): Promise<UserProfile> {
+  const trimmed = displayName.trim().slice(0, 50)
+  const now = new Date().toISOString()
+  const uRef = userDoc(uid)
+
+  const avatarMediaId = await getDb().runTransaction(async (tx) => {
+    const snap = await tx.get(uRef)
+    const existing = (snap.data() as { profile?: StoredUserProfileField } | undefined)?.profile
+    const nextField: StoredUserProfileField = {
+      displayName: trimmed,
+      avatarMediaId: existing?.avatarMediaId ?? null,
+      updatedAt: now,
+    }
+    tx.set(uRef, { profile: nextField }, { merge: true })
+    return nextField.avatarMediaId
+  })
+
+  void fallbackEmail
+  return {
+    displayName: trimmed,
+    avatarUrl: avatarMediaId ? buildMediaPublicUrl(uid, avatarMediaId) : null,
+    updatedAt: now,
+  }
+}
+
+export async function uploadUserAvatar(
+  uid: string,
+  input: {
+    buffer: Buffer
+    mimeType: SupportedImageMime
+    extension: 'jpg' | 'png' | 'webp' | 'gif'
+    fallbackEmail?: string | null
+  },
+): Promise<UserProfile> {
+  const avatarMediaId = `avt_${Date.now().toString(36)}_${randomBytes(6).toString('hex')}.${input.extension}`
+  const storagePath = getMediaStoragePath(uid, avatarMediaId)
+  const bucket = getStorageBucket()
+
+  await bucket.file(storagePath).save(input.buffer, {
+    resumable: false,
+    contentType: input.mimeType,
+    metadata: {
+      cacheControl: 'public, max-age=31536000, immutable',
+    },
+  })
+
+  const uRef = userDoc(uid)
+  const fallbackName = await deriveFallbackDisplayName(uid, input.fallbackEmail)
+  const now = new Date().toISOString()
+
+  const { displayName, previousAvatarMediaId } = await getDb().runTransaction(async (tx) => {
+    const snap = await tx.get(uRef)
+    const existing = (snap.data() as { profile?: StoredUserProfileField } | undefined)?.profile
+    const resolvedName = existing?.displayName?.trim() || fallbackName
+    const nextField: StoredUserProfileField = {
+      displayName: resolvedName,
+      avatarMediaId,
+      updatedAt: now,
+    }
+    tx.set(uRef, { profile: nextField }, { merge: true })
+    return {
+      displayName: resolvedName,
+      previousAvatarMediaId: existing?.avatarMediaId ?? null,
+    }
+  })
+
+  if (previousAvatarMediaId && previousAvatarMediaId !== avatarMediaId) {
+    await bucket
+      .file(getMediaStoragePath(uid, previousAvatarMediaId))
+      .delete({ ignoreNotFound: true })
+      .catch(() => {})
+  }
+
+  return {
+    displayName,
+    avatarUrl: buildMediaPublicUrl(uid, avatarMediaId),
+    updatedAt: now,
+  }
+}
+
+export async function deleteUserAvatar(
+  uid: string,
+  fallbackEmail?: string | null,
+): Promise<UserProfile> {
+  const uRef = userDoc(uid)
+  const fallbackName = await deriveFallbackDisplayName(uid, fallbackEmail)
+  const now = new Date().toISOString()
+
+  const { displayName, previousAvatarMediaId } = await getDb().runTransaction(async (tx) => {
+    const snap = await tx.get(uRef)
+    const existing = (snap.data() as { profile?: StoredUserProfileField } | undefined)?.profile
+    const resolvedName = existing?.displayName?.trim() || fallbackName
+    const nextField: StoredUserProfileField = {
+      displayName: resolvedName,
+      avatarMediaId: null,
+      updatedAt: now,
+    }
+    tx.set(uRef, { profile: nextField }, { merge: true })
+    return {
+      displayName: resolvedName,
+      previousAvatarMediaId: existing?.avatarMediaId ?? null,
+    }
+  })
+
+  if (previousAvatarMediaId) {
+    await getStorageBucket()
+      .file(getMediaStoragePath(uid, previousAvatarMediaId))
+      .delete({ ignoreNotFound: true })
+      .catch(() => {})
+  }
+
+  return {
+    displayName,
+    avatarUrl: null,
+    updatedAt: now,
   }
 }
 
@@ -276,7 +447,7 @@ export async function listPosts(
 export async function listPublicPosts(
   uid: string,
   options: { limit: number; cursor?: string },
-): Promise<{ items: PublicPost[]; nextCursor: string | null }> {
+): Promise<{ profile: PublicAuthor; items: PublicPost[]; nextCursor: string | null }> {
   let query = userDoc(uid)
     .collection('posts')
     .where('visibility', '==', 'public')
@@ -286,15 +457,24 @@ export async function listPublicPosts(
     query = query.startAfter(options.cursor)
   }
 
-  const snapshot = await query.limit(options.limit + 1).get()
+  const [snapshot, userProfile] = await Promise.all([
+    query.limit(options.limit + 1).get(),
+    getUserProfile(uid),
+  ])
   const rawPosts = snapshot.docs.map((doc) => normalizeStoredPost(doc.data() as Post))
 
   const hasMore = rawPosts.length > options.limit
   const slice = hasMore ? rawPosts.slice(0, options.limit) : rawPosts
   const lastItem = slice[slice.length - 1]
 
+  const author: PublicAuthor = {
+    displayName: userProfile.displayName,
+    avatarUrl: userProfile.avatarUrl,
+  }
+
   const items: PublicPost[] = slice.map((post) => ({
     id: post.id,
+    author,
     content: post.content,
     contentWarning: post.contentWarning,
     media: post.media,
@@ -310,6 +490,7 @@ export async function listPublicPosts(
   }))
 
   return {
+    profile: author,
     items,
     nextCursor: hasMore && lastItem ? lastItem.createdAt : null,
   }

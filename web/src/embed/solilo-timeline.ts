@@ -1,4 +1,9 @@
-import type { PaginatedResponse, PostMedia, PublicPost } from '../types/solilo'
+import type {
+  PostMedia,
+  PublicAuthor,
+  PublicPost,
+  PublicTimelineResponse,
+} from '../types/solilo'
 
 const WIDGET_CSS = `
   @layer base {
@@ -46,6 +51,46 @@ const WIDGET_CSS = `
       padding: 1rem 0;
       font-size: 0.925rem;
       color: var(--_muted);
+    }
+
+    .profile-header {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding-block-end: 0.75rem;
+      margin-block-end: 0.25rem;
+      border-block-end: 1px solid var(--_border);
+    }
+
+    .profile-header[hidden] {
+      display: none;
+    }
+
+    .profile-avatar {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      overflow: hidden;
+      border: 1px solid var(--_border);
+      background: rgba(125, 120, 110, 0.12);
+      color: var(--_accent);
+      font-weight: 700;
+      font-size: 0.9rem;
+      display: inline-grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .profile-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .profile-name {
+      font-weight: 600;
+      font-size: 0.975rem;
     }
 
     .list {
@@ -292,6 +337,7 @@ const WIDGET_CSS = `
 const widgetTemplate = document.createElement('template')
 widgetTemplate.innerHTML = `
   <div class="root" part="container">
+    <header class="profile-header" part="profile" hidden></header>
     <p class="status-msg" hidden></p>
     <ol class="list" part="list"></ol>
     <div class="footer" hidden>
@@ -373,14 +419,17 @@ function buildMediaGridElement(mediaItems: PostMedia[], insideCollapsedCw: boole
 }
 
 export class SoliloTimelineElement extends HTMLElement {
-  static observedAttributes = ['api-url', 'api-key', 'limit'] as const
+  static observedAttributes = ['api-url', 'api-key', 'limit', 'hide-profile'] as const
 
   #internals: ElementInternals | null = null
   #abortController: AbortController | null = null
+  #profile: PublicAuthor | null = null
+  #previewProfile: PublicAuthor | null = null
   #items: PublicPost[] = []
   #previewItems: PublicPost[] | null = null
   #nextCursor: string | null = null
 
+  #profileEl!: HTMLElement
   #statusEl!: HTMLParagraphElement
   #listEl!: HTMLOListElement
   #footerEl!: HTMLDivElement
@@ -401,6 +450,7 @@ export class SoliloTimelineElement extends HTMLElement {
     }
     shadow.append(widgetTemplate.content.cloneNode(true))
 
+    this.#profileEl = shadow.querySelector('.profile-header') as HTMLElement
     this.#statusEl = shadow.querySelector('.status-msg') as HTMLParagraphElement
     this.#listEl = shadow.querySelector('.list') as HTMLOListElement
     this.#footerEl = shadow.querySelector('.footer') as HTMLDivElement
@@ -437,6 +487,16 @@ export class SoliloTimelineElement extends HTMLElement {
     this.setAttribute('limit', String(Math.max(1, Math.min(Math.trunc(value) || 10, 100))))
   }
 
+  get previewProfile(): PublicAuthor | null {
+    return this.#previewProfile
+  }
+  set previewProfile(profile: PublicAuthor | null) {
+    this.#previewProfile = profile
+    if (this.isConnected && this.#previewItems !== null) {
+      this.refresh()
+    }
+  }
+
   get previewItems(): PublicPost[] | null {
     return this.#previewItems
   }
@@ -456,8 +516,12 @@ export class SoliloTimelineElement extends HTMLElement {
     this.#abortController = null
   }
 
-  attributeChangedCallback(_name: string, oldVal: string | null, newVal: string | null): void {
+  attributeChangedCallback(name: string, oldVal: string | null, newVal: string | null): void {
     if (oldVal === newVal) return
+    if (name === 'hide-profile') {
+      this.#renderProfileHeader()
+      return
+    }
     if (this.isConnected && this.#previewItems === null) {
       this.refresh()
     }
@@ -466,6 +530,7 @@ export class SoliloTimelineElement extends HTMLElement {
   refresh(): void {
     if (this.#previewItems !== null) {
       this.#items = [...this.#previewItems].slice(0, this.limit)
+      this.#profile = this.#previewProfile ?? this.#items[0]?.author ?? null
       this.#nextCursor = null
       this.#setCustomState('busy', false)
       this.#setCustomState('error', false)
@@ -475,8 +540,10 @@ export class SoliloTimelineElement extends HTMLElement {
     }
 
     if (!this.apiUrl || !this.apiKey) {
+      this.#profile = null
       this.#items = []
       this.#nextCursor = null
+      this.#renderProfileHeader()
       this.#showStatus('请配置 api-url 与 api-key 属性以加载时间线。')
       return
     }
@@ -530,7 +597,12 @@ export class SoliloTimelineElement extends HTMLElement {
         throw new Error(`HTTP ${res.status}`)
       }
 
-      const data = (await res.json()) as PaginatedResponse<PublicPost>
+      const data = (await res.json()) as PublicTimelineResponse
+      if (data.profile) {
+        this.#profile = data.profile
+      } else if (!append && data.items[0]?.author) {
+        this.#profile = data.items[0].author
+      }
       this.#items = append ? [...this.#items, ...data.items] : data.items
       this.#nextCursor = data.nextCursor
       this.#setCustomState('empty', this.#items.length === 0)
@@ -546,7 +618,36 @@ export class SoliloTimelineElement extends HTMLElement {
     }
   }
 
+  #renderProfileHeader(): void {
+    this.#profileEl.replaceChildren()
+    if (!this.#profile || this.hasAttribute('hide-profile')) {
+      this.#profileEl.hidden = true
+      return
+    }
+
+    const avatarWrap = document.createElement('span')
+    avatarWrap.className = 'profile-avatar'
+    if (this.#profile.avatarUrl && isSafeMediaUrl(this.#profile.avatarUrl)) {
+      const img = document.createElement('img')
+      img.src = this.#profile.avatarUrl
+      img.alt = this.#profile.displayName
+      img.setAttribute('part', 'avatar')
+      avatarWrap.append(img)
+    } else {
+      avatarWrap.textContent = (this.#profile.displayName.trim()[0] ?? '◌').toUpperCase()
+    }
+
+    const nameEl = document.createElement('span')
+    nameEl.className = 'profile-name'
+    nameEl.setAttribute('part', 'author-name')
+    nameEl.textContent = this.#profile.displayName
+
+    this.#profileEl.append(avatarWrap, nameEl)
+    this.#profileEl.hidden = false
+  }
+
   #render(): void {
+    this.#renderProfileHeader()
     this.#listEl.replaceChildren()
 
     if (this.#items.length === 0) {

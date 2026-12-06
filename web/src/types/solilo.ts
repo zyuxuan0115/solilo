@@ -69,6 +69,15 @@ export interface UpdatePostInput {
   visibility?: SoliloVisibility
 }
 
+export interface PublicAuthor {
+  displayName: string
+  avatarUrl: string | null
+}
+
+export interface UserProfile extends PublicAuthor {
+  updatedAt: string | null
+}
+
 export interface PublicSyndication {
   platform: FediversePlatform
   acct: string
@@ -77,12 +86,17 @@ export interface PublicSyndication {
 
 export interface PublicPost {
   id: string
+  author?: PublicAuthor
   content: string
   contentWarning: string | null
   media: PostMedia[]
   syndications: PublicSyndication[]
   createdAt: string
   updatedAt: string
+}
+
+export interface PublicTimelineResponse extends PaginatedResponse<PublicPost> {
+  profile?: PublicAuthor
 }
 
 export interface PaginatedResponse<T> {

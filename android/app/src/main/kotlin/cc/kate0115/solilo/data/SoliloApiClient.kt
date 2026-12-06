@@ -17,7 +17,9 @@ import cc.kate0115.solilo.model.PostListResponse
 import cc.kate0115.solilo.model.PostMedia
 import cc.kate0115.solilo.model.SoliloVisibility
 import cc.kate0115.solilo.model.UpdatePostRequest
+import cc.kate0115.solilo.model.UpdateProfileRequest
 import cc.kate0115.solilo.model.UpdateReadApiKeyRequest
+import cc.kate0115.solilo.model.UserProfile
 import cc.kate0115.solilo.model.UserReadApiKey
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -41,6 +43,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 const val MAX_PHOTOS_PER_POST = 4
 const val MAX_PHOTO_BYTES = 10L * 1024L * 1024L
+const val MAX_AVATAR_BYTES = 5L * 1024L * 1024L
 const val MAX_POST_CHARS = 500
 
 data class ConnectAccountOutcome(
@@ -50,6 +53,10 @@ data class ConnectAccountOutcome(
 
 interface SoliloRepository {
   val isSandbox: Boolean
+  suspend fun getProfile(): UserProfile
+  suspend fun updateDisplayName(displayName: String): UserProfile
+  suspend fun uploadAvatar(context: Context, uri: Uri): UserProfile
+  suspend fun deleteAvatar(): UserProfile
   suspend fun listPosts(limit: Int = 25, cursor: String? = null): PostListResponse
   suspend fun uploadMedia(context: Context, uri: Uri, alt: String?): PostMedia
   suspend fun createPost(input: CreatePostRequest): Post
@@ -137,6 +144,79 @@ class CloudSoliloRepository(
         throw e
       }
     }
+  }
+
+  private fun normalizeProfile(profile: UserProfile, apiBase: String): UserProfile =
+    profile.copy(
+      avatarUrl = profile.avatarUrl?.let { rewriteMediaUrlForDevice(it, apiBase) },
+    )
+
+  override suspend fun getProfile(): UserProfile {
+    val apiBase = baseUrlProvider().trimEnd('/')
+    return normalizeProfile(executeJsonRequest("/profile"), apiBase)
+  }
+
+  override suspend fun updateDisplayName(displayName: String): UserProfile {
+    val apiBase = baseUrlProvider().trimEnd('/')
+    val updated = executeJsonRequest<UserProfile>(
+      path = "/profile",
+      method = "PATCH",
+      jsonBody = sharedJson.encodeToString(UpdateProfileRequest(displayName = displayName)),
+    )
+    return normalizeProfile(updated, apiBase)
+  }
+
+  override suspend fun uploadAvatar(context: Context, uri: Uri): UserProfile {
+    val token = fetchIdToken()
+    val apiBase = baseUrlProvider().trimEnd('/')
+
+    return withContext(Dispatchers.IO) {
+      val resolver = context.contentResolver
+      val rawMime = resolver.getType(uri)?.lowercase() ?: "image/jpeg"
+      val mimeType = when (rawMime) {
+        "image/jpg" -> "image/jpeg"
+        "image/jpeg", "image/png", "image/webp", "image/gif" -> rawMime
+        else -> throw IOException("头像仅支持 JPEG、PNG、WebP 或 GIF 格式。")
+      }
+
+      val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+        ?: throw IOException("无法读取所选头像文件。")
+
+      if (bytes.isEmpty() || bytes.size > MAX_AVATAR_BYTES) {
+        throw IOException("头像图片大小需在 1B 到 5MB 之间。")
+      }
+
+      val filename = queryDisplayName(context, uri) ?: "avatar.${mimeType.substringAfter('/')}"
+      val multipartBody = MultipartBody.Builder()
+        .setType(MultipartBody.FORM)
+        .addFormDataPart("file", filename, bytes.toRequestBody(mimeType.toMediaType()))
+        .build()
+
+      val request = Request.Builder()
+        .url("$apiBase/profile/avatar")
+        .header("Authorization", "Bearer $token")
+        .header("Accept", "application/json")
+        .post(multipartBody)
+        .build()
+
+      sharedHttpClient.newCall(request).execute().use { response ->
+        val bodyText = response.body?.string().orEmpty()
+        if (!response.isSuccessful) {
+          val apiMsg = runCatching {
+            sharedJson.decodeFromString<ApiErrorEnvelope>(bodyText).error?.message
+          }.getOrNull()
+          throw IOException(apiMsg ?: "上传头像失败 (HTTP ${response.code})")
+        }
+        val parsed = sharedJson.decodeFromString<UserProfile>(bodyText)
+        normalizeProfile(parsed, apiBase)
+      }
+    }
+  }
+
+  override suspend fun deleteAvatar(): UserProfile {
+    val apiBase = baseUrlProvider().trimEnd('/')
+    val updated = executeJsonRequest<UserProfile>(path = "/profile/avatar", method = "DELETE")
+    return normalizeProfile(updated, apiBase)
   }
 
   override suspend fun listPosts(limit: Int, cursor: String?): PostListResponse {
@@ -290,6 +370,7 @@ class CloudSoliloRepository(
 
 @Serializable
 private data class SandboxPersistedState(
+  val profile: UserProfile = UserProfile(displayName = "Kate"),
   val posts: List<Post> = emptyList(),
   val accounts: List<ConnectedAccount> = emptyList(),
   val readApiKey: UserReadApiKey,
@@ -325,6 +406,7 @@ class SandboxSoliloRepository(
     val token = UUID.randomUUID().toString().replace("-", "")
 
     return SandboxPersistedState(
+      profile = UserProfile(displayName = "Kate", avatarUrl = null, updatedAt = yesterday),
       accounts = listOf(
         ConnectedAccount(
           id = "mastodon_mastodon.social_demo",
@@ -394,6 +476,31 @@ class SandboxSoliloRepository(
         lastUsedAt = null,
       ),
     )
+  }
+
+  override suspend fun getProfile(): UserProfile = loadState().profile
+
+  override suspend fun updateDisplayName(displayName: String): UserProfile {
+    val trimmed = displayName.trim().take(50)
+    if (trimmed.isEmpty()) throw IllegalArgumentException("用户名不能为空。")
+    val state = loadState()
+    val updated = state.profile.copy(displayName = trimmed, updatedAt = Instant.now().toString())
+    saveState(state.copy(profile = updated))
+    return updated
+  }
+
+  override suspend fun uploadAvatar(context: Context, uri: Uri): UserProfile {
+    val state = loadState()
+    val updated = state.profile.copy(avatarUrl = uri.toString(), updatedAt = Instant.now().toString())
+    saveState(state.copy(profile = updated))
+    return updated
+  }
+
+  override suspend fun deleteAvatar(): UserProfile {
+    val state = loadState()
+    val updated = state.profile.copy(avatarUrl = null, updatedAt = Instant.now().toString())
+    saveState(state.copy(profile = updated))
+    return updated
   }
 
   override suspend fun listPosts(limit: Int, cursor: String?): PostListResponse {
