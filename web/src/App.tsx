@@ -169,6 +169,13 @@ export function App() {
     return updated
   }
 
+  async function handleSyncPostStats(postId: string): Promise<Post> {
+    if (!client) throw new Error('未登录')
+    const updated = await client.syncPostStats(postId)
+    setPosts((prev) => prev.map((item) => (item.id === postId ? updated : item)))
+    return updated
+  }
+
   async function handleConfirmDeletePost() {
     if (!client || !postPendingDelete) return
     setDeletingPost(true)
@@ -422,6 +429,7 @@ export function App() {
                         post={post}
                         onUpdate={handleUpdatePost}
                         onRetryDelivery={handleRetryDelivery}
+                        onSyncStats={handleSyncPostStats}
                         onRequestDelete={setPostPendingDelete}
                         onOpenMedia={(mediaList, index) =>
                           setLightboxState({ mediaList, index })

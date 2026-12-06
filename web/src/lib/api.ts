@@ -31,10 +31,15 @@ export interface SoliloClient {
   updateDisplayName(displayName: string): Promise<UserProfile>
   uploadAvatar(file: File): Promise<UserProfile>
   deleteAvatar(): Promise<UserProfile>
-  listPosts(params?: { limit?: number; cursor?: string }): Promise<PaginatedResponse<Post>>
+  listPosts(params?: {
+    limit?: number
+    cursor?: string
+    refreshStats?: boolean
+  }): Promise<PaginatedResponse<Post>>
   uploadMedia(file: File, alt?: string): Promise<PostMedia>
   createPost(input: CreatePostInput): Promise<Post>
   retryDelivery(postId: string, accountId: string): Promise<Post>
+  syncPostStats(postId: string): Promise<Post>
   updatePost(id: string, patch: UpdatePostInput): Promise<Post>
   deletePost(id: string): Promise<void>
   listAccounts(): Promise<ConnectedAccount[]>
@@ -109,6 +114,7 @@ export function createCloudSoliloClient(): SoliloClient {
       const search = new URLSearchParams()
       if (params?.limit) search.set('limit', String(params.limit))
       if (params?.cursor) search.set('cursor', params.cursor)
+      if (params?.refreshStats) search.set('refreshStats', 'true')
       const qs = search.toString()
       return apiFetch<PaginatedResponse<Post>>(`/posts${qs ? `?${qs}` : ''}`)
     },
@@ -136,6 +142,11 @@ export function createCloudSoliloClient(): SoliloClient {
           method: 'POST',
         },
       )
+    },
+    syncPostStats(postId) {
+      return apiFetch<Post>(`/posts/${encodeURIComponent(postId)}/sync-stats`, {
+        method: 'POST',
+      })
     },
     updatePost(id, patch) {
       return apiFetch<Post>(`/posts/${encodeURIComponent(id)}`, {
@@ -261,6 +272,9 @@ function defaultSandboxState(): SandboxState {
             status: 'published',
             remotePostId: '113480001',
             remoteUrl: 'https://mastodon.social/@kate',
+            likesCount: 6,
+            bookmarksCount: 1,
+            statsUpdatedAt: earlier,
             error: null,
             deliveredAt: earlier,
           },
@@ -271,10 +285,16 @@ function defaultSandboxState(): SandboxState {
             status: 'failed',
             remotePostId: null,
             remoteUrl: null,
+            likesCount: 0,
+            bookmarksCount: 0,
+            statsUpdatedAt: null,
             error: '实例响应超时，服务器可能暂时不可用',
             deliveredAt: null,
           },
         ],
+        likesCount: 6,
+        bookmarksCount: 1,
+        statsUpdatedAt: earlier,
         createdAt: earlier,
         updatedAt: earlier,
       },
@@ -286,6 +306,9 @@ function defaultSandboxState(): SandboxState {
         fediverseVisibility: 'public',
         media: [],
         deliveries: [],
+        likesCount: 0,
+        bookmarksCount: 0,
+        statsUpdatedAt: null,
         createdAt: yesterday,
         updatedAt: yesterday,
       },
@@ -315,10 +338,25 @@ function loadSandbox(): SandboxState {
         profile: ensuredProfile,
         accounts: parsed.accounts ?? [],
         readApiKey: ensuredKey,
-        posts: (parsed.posts ?? []).map((p) => ({
-          ...p,
-          media: Array.isArray(p.media) ? p.media : [],
-        })),
+        posts: (parsed.posts ?? []).map((p) => {
+          const deliveries = Array.isArray(p.deliveries) ? p.deliveries : []
+          const sumLikes = deliveries.reduce(
+            (acc, d) => acc + (d.status === 'published' ? (d.likesCount ?? 0) : 0),
+            0,
+          )
+          const sumBookmarks = deliveries.reduce(
+            (acc, d) => acc + (d.status === 'published' ? (d.bookmarksCount ?? 0) : 0),
+            0,
+          )
+          return {
+            ...p,
+            media: Array.isArray(p.media) ? p.media : [],
+            deliveries,
+            likesCount: typeof p.likesCount === 'number' ? p.likesCount : sumLikes,
+            bookmarksCount: typeof p.bookmarksCount === 'number' ? p.bookmarksCount : sumBookmarks,
+            statsUpdatedAt: p.statsUpdatedAt ?? null,
+          }
+        }),
       }
       if (!parsed.readApiKey || !parsed.profile) {
         saveSandbox(normalized)
@@ -392,7 +430,12 @@ export function toPublicPosts(posts: Post[], author?: PublicAuthor): PublicPost[
           platform: d.platform,
           acct: d.acct,
           url: d.remoteUrl as string,
+          likesCount: d.likesCount ?? 0,
+          bookmarksCount: d.bookmarksCount ?? 0,
         })),
+      likesCount: p.likesCount ?? 0,
+      bookmarksCount: p.bookmarksCount ?? 0,
+      statsUpdatedAt: p.statsUpdatedAt ?? null,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     }))
@@ -522,6 +565,9 @@ export function createSandboxSoliloClient(): SoliloClient {
               status: 'failed' as const,
               remotePostId: null,
               remoteUrl: null,
+              likesCount: 0,
+              bookmarksCount: 0,
+              statsUpdatedAt: null,
               error: '无法连接到实例服务器',
               deliveredAt: null,
             }
@@ -536,10 +582,16 @@ export function createSandboxSoliloClient(): SoliloClient {
               acc.platform === 'mastodon'
                 ? `${acc.instanceOrigin}/@${acc.username}`
                 : `${acc.instanceOrigin}/notes/demo`,
+            likesCount: 0,
+            bookmarksCount: 0,
+            statsUpdatedAt: now,
             error: null,
             deliveredAt: now,
           }
         }),
+        likesCount: 0,
+        bookmarksCount: 0,
+        statsUpdatedAt: selected.length > 0 ? now : null,
         createdAt: now,
         updatedAt: now,
       }
@@ -588,11 +640,52 @@ export function createSandboxSoliloClient(): SoliloClient {
               acc.platform === 'mastodon'
                 ? `${acc.instanceOrigin}/@${acc.username}`
                 : `${acc.instanceOrigin}/notes/demo`,
+            likesCount: existing.likesCount ?? 0,
+            bookmarksCount: existing.bookmarksCount ?? 0,
+            statsUpdatedAt: now,
             error: null,
             deliveredAt: now,
           }
 
+      target.likesCount = target.deliveries.reduce(
+        (accSum, d) => accSum + (d.status === 'published' ? (d.likesCount ?? 0) : 0),
+        0,
+      )
+      target.bookmarksCount = target.deliveries.reduce(
+        (accSum, d) => accSum + (d.status === 'published' ? (d.bookmarksCount ?? 0) : 0),
+        0,
+      )
+      target.statsUpdatedAt = now
       target.updatedAt = now
+      saveSandbox(state)
+      return { ...target, deliveries: [...target.deliveries] }
+    },
+    async syncPostStats(postId) {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const state = loadSandbox()
+      const target = state.posts.find((p) => p.id === postId)
+      if (!target) throw new Error('未找到该条记录。')
+
+      const now = new Date().toISOString()
+      target.deliveries = target.deliveries.map((d) =>
+        d.status === 'published'
+          ? {
+              ...d,
+              likesCount: d.likesCount ?? 0,
+              bookmarksCount: d.bookmarksCount ?? 0,
+              statsUpdatedAt: now,
+            }
+          : d,
+      )
+      target.likesCount = target.deliveries.reduce(
+        (sum, d) => sum + (d.status === 'published' ? (d.likesCount ?? 0) : 0),
+        0,
+      )
+      target.bookmarksCount = target.deliveries.reduce(
+        (sum, d) => sum + (d.status === 'published' ? (d.bookmarksCount ?? 0) : 0),
+        0,
+      )
+      target.statsUpdatedAt = now
       saveSandbox(state)
       return { ...target, deliveries: [...target.deliveries] }
     },

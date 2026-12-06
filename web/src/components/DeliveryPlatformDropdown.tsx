@@ -178,6 +178,9 @@ export function DeliveryPlatformDropdown({
                 <div key={d.accountId} className="delivery-popover-row">
                   <div className="delivery-popover-info">
                     <span className="delivery-popover-acct">{d.acct}</span>
+                    <span className="delivery-popover-stats">
+                      获赞 {d.likesCount ?? 0} · 收藏 {d.bookmarksCount ?? 0}
+                    </span>
                   </div>
                   <a
                     href={d.remoteUrl!}

@@ -98,20 +98,23 @@ export const publicTimelineRouter = new OpenAPIHono<AppEnv>()
   })
   .openapi(getPublicTimelineRoute, async (c) => {
     const uid = c.get('apiKeyUid')
-    const { limit, cursor } = c.req.valid('query')
+    const { limit, cursor, refreshStats } = c.req.valid('query')
+    const forceRefresh = refreshStats === 'true' || refreshStats === '1'
     const cacheKey = `limit=${limit}&cursor=${cursor ?? ''}`
 
-    const cached = publicTimelineCache.get<PublicTimelineResponse>(uid, cacheKey)
-    if (cached) {
-      c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
-      c.header('X-Solilo-Cache', 'HIT')
-      return c.json(cached, 200)
+    if (!forceRefresh) {
+      const cached = publicTimelineCache.get<PublicTimelineResponse>(uid, cacheKey)
+      if (cached) {
+        c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
+        c.header('X-Solilo-Cache', 'HIT')
+        return c.json(cached, 200)
+      }
     }
 
-    const fresh = await listPublicPosts(uid, { limit, cursor })
+    const fresh = await listPublicPosts(uid, { limit, cursor, refreshStats: forceRefresh })
     publicTimelineCache.set(uid, cacheKey, fresh)
 
     c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
-    c.header('X-Solilo-Cache', 'MISS')
+    c.header('X-Solilo-Cache', forceRefresh ? 'REFRESHED' : 'MISS')
     return c.json(fresh, 200)
   })

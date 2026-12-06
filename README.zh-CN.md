@@ -20,6 +20,7 @@
   - 支持同时绑定任意数量的 Mastodon（OAuth 2.0 动态应用注册）与 Misskey（MiAuth）实例账号，Access Token 使用 **AES-256-GCM** 加密存储。
   - **双平台分体多选下拉框**：直接勾选 **Mastodon** 或 **Misskey** 外框即可一键全选该平台下所有账号；点击右侧箭头可单独勾选部分账号或新增绑定。
   - **异常追踪与单独重发**：过往记录的同步状态同样收纳为 **Mastodon / Misskey** 两个下拉框。若某个实例因服务器宕机或超时未能送达，后端会持久化记录异常状态，下拉框内该实例旁会显示 **「再次发送」**（点击后提示 `正在再次发送给 @xxx…`），直到真正发送成功后才会变为 **「查看 ↗」**。
+  - **全平台获赞与收藏次数自动汇总**：自动拉取并汇总每条动态在所有已同步社交网站上的 **获赞总和（`likesCount`：Mastodon `favourites_count` + Misskey `reactions`）** 与 **被收藏总和（`bookmarksCount`：Misskey `clippedCount` 收藏夹数 + 支持公开书签数的实例 `bookmarks_count`）**，支持在卡片上一键点击「更新互动」实时同步，并在公开只读 API 请求数据时自动返回。
 - **跨端共享同一账号密码（Web + Android + iOS）**：
   - **Web 端 (`web/`)**：React 19 + Vite 6 + TypeScript，内置「浅色纸张」（暖白底色 + 樱花浅粉按钮）与「深色静夜」两套主题，并提供免配置的本地沙盒预览模式。
   - **Android 端 (`android/`)**：原生 Kotlin + Jetpack Compose 客户端（`cc.kate0115.solilo`），与 Web 共用同一套 **Firebase Authentication** 邮箱密码与后端 API，支持系统免权限选图与 `solilo://oauth-callback` 联邦授权自动跳回。
@@ -147,6 +148,7 @@ npm run dev
 | :--- | :--- | :--- | :--- |
 | `limit` | `integer` (`1`–`100`) | `20` | 单页返回的公开动态条数。 |
 | `cursor` | `string`（可选） | — | 翻页游标；传入上一页返回的 `nextCursor` 即可获取更早一页（为 `null` 时代表已到底）。 |
+| `refreshStats` | `"true"` \| `"false"`（可选） | — | 传入 `refreshStats=true` 可跳过短缓存并立即向所有已同步的 Mastodon / Misskey 实例拉取最新获赞数与收藏数（常规调用也会在距上次同步满 2 分钟时自动刷新）。 |
 
 ### 调用示例
 
@@ -205,9 +207,21 @@ console.log(data.profile, data.items, data.nextCursor)
         {
           "platform": "mastodon",
           "acct": "@kate@mastodon.social",
-          "url": "https://mastodon.social/@kate/11348392019283"
+          "url": "https://mastodon.social/@kate/11348392019283",
+          "likesCount": 6,
+          "bookmarksCount": 0
+        },
+        {
+          "platform": "misskey",
+          "acct": "@kate@misskey.io",
+          "url": "https://misskey.io/notes/9x8w7v6u5t",
+          "likesCount": 4,
+          "bookmarksCount": 2
         }
       ],
+      "likesCount": 10,
+      "bookmarksCount": 2,
+      "statsUpdatedAt": "2026-12-05T21:15:00.000Z",
       "createdAt": "2026-12-05T21:00:00.000Z",
       "updatedAt": "2026-12-05T21:00:01.000Z"
     }

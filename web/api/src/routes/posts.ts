@@ -18,6 +18,7 @@ import {
   getPost,
   listPosts,
   resolveUserMediaForPost,
+  syncSinglePostEngagement,
   updatePostDeliveries,
   updatePostRecord,
   updateSinglePostDelivery,
@@ -196,11 +197,42 @@ const retryPostDeliveryRoute = createRoute({
   },
 })
 
+const syncPostStatsRoute = createRoute({
+  method: 'post',
+  path: '/{id}/sync-stats',
+  tags: ['Posts'],
+  summary:
+    'Refresh and aggregate remote likes & bookmarks counts across all connected Mastodon / Misskey instances for a post',
+  security: [{ FirebaseBearer: [] }],
+  middleware: [requireFirebaseAuth] as const,
+  request: {
+    params: PostIdParamSchema,
+  },
+  responses: {
+    200: {
+      description: 'Post with refreshed cross-platform engagement totals',
+      content: { 'application/json': { schema: PostSchema } },
+    },
+    401: {
+      description: 'Unauthorized',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    404: {
+      description: 'Post not found',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
 export const postsRouter = new OpenAPIHono<AppEnv>()
   .openapi(listPostsRoute, async (c) => {
     const { uid } = c.get('authUser')
-    const { limit, cursor } = c.req.valid('query')
-    const result = await listPosts(uid, { limit, cursor })
+    const { limit, cursor, refreshStats } = c.req.valid('query')
+    const forceRefresh = refreshStats === 'true' || refreshStats === '1'
+    const result = await listPosts(uid, { limit, cursor, refreshStats: forceRefresh })
+    if (forceRefresh) {
+      publicTimelineCache.invalidateUser(uid)
+    }
     return c.json(result, 200)
   })
   .openapi(createPostRoute, async (c) => {
@@ -243,6 +275,9 @@ export const postsRouter = new OpenAPIHono<AppEnv>()
       status: 'pending',
       remotePostId: null,
       remoteUrl: null,
+      likesCount: 0,
+      bookmarksCount: 0,
+      statsUpdatedAt: null,
       error: null,
       deliveredAt: null,
     }))
@@ -415,6 +450,26 @@ export const postsRouter = new OpenAPIHono<AppEnv>()
           d.accountId === accountId ? freshReceipt! : d,
         ),
       }
+
+    publicTimelineCache.invalidateUser(uid)
+    return c.json(updated, 200)
+  })
+  .openapi(syncPostStatsRoute, async (c) => {
+    const { uid } = c.get('authUser')
+    const { id } = c.req.valid('param')
+
+    const updated = await syncSinglePostEngagement(uid, id)
+    if (!updated) {
+      return c.json(
+        {
+          error: {
+            code: 'NOT_FOUND',
+            message: `未找到该条记录 (${id})。`,
+          },
+        },
+        404,
+      )
+    }
 
     publicTimelineCache.invalidateUser(uid)
     return c.json(updated, 200)

@@ -13,6 +13,10 @@ import type {
   SoliloVisibility,
 } from '../schemas/post.js'
 import {
+  refreshDeliveriesEngagement,
+  sumDeliveryEngagement,
+} from './fediverse/dispatcher.js'
+import {
   decryptSecret,
   encryptSecret,
   generateApiKey,
@@ -79,10 +83,30 @@ function userDoc(uid: string) {
 }
 
 function normalizeStoredPost(raw: Post): Post {
+  const deliveries: DeliveryReceipt[] = Array.isArray(raw.deliveries)
+    ? raw.deliveries.map((d) => ({
+        ...d,
+        likesCount: typeof d.likesCount === 'number' && d.likesCount > 0 ? Math.trunc(d.likesCount) : 0,
+        bookmarksCount:
+          typeof d.bookmarksCount === 'number' && d.bookmarksCount > 0 ? Math.trunc(d.bookmarksCount) : 0,
+        statsUpdatedAt: d.statsUpdatedAt ?? null,
+      }))
+    : []
+  const computed = sumDeliveryEngagement(deliveries)
+
   return {
     ...raw,
     media: Array.isArray(raw.media) ? raw.media : [],
-    deliveries: Array.isArray(raw.deliveries) ? raw.deliveries : [],
+    deliveries,
+    likesCount:
+      typeof raw.likesCount === 'number' && raw.likesCount >= 0
+        ? Math.trunc(raw.likesCount)
+        : computed.likesCount,
+    bookmarksCount:
+      typeof raw.bookmarksCount === 'number' && raw.bookmarksCount >= 0
+        ? Math.trunc(raw.bookmarksCount)
+        : computed.bookmarksCount,
+    statsUpdatedAt: raw.statsUpdatedAt ?? computed.statsUpdatedAt,
   }
 }
 
@@ -421,9 +445,117 @@ export async function downloadPostMediaPayloads(
 // Posts (Timeline Updates)
 // ---------------------------------------------------------------------------
 
+const DEFAULT_STATS_STALE_MS = 2 * 60 * 1000
+
+function postNeedsStatsSync(post: Post, force: boolean, maxStaleMs: number): boolean {
+  const published = post.deliveries.filter((d) => d.status === 'published' && Boolean(d.remotePostId))
+  if (published.length === 0) return false
+  if (force) return true
+
+  const nowMs = Date.now()
+  return published.some((d) => {
+    if (!d.statsUpdatedAt) return true
+    const parsed = Date.parse(d.statsUpdatedAt)
+    return Number.isNaN(parsed) || nowMs - parsed >= maxStaleMs
+  })
+}
+
+export async function syncPostsEngagementIfStale(
+  uid: string,
+  posts: Post[],
+  options?: { force?: boolean; maxStaleMs?: number },
+): Promise<Post[]> {
+  if (posts.length === 0) return posts
+  const force = Boolean(options?.force)
+  const maxStaleMs = options?.maxStaleMs ?? DEFAULT_STATS_STALE_MS
+
+  const candidateIndices: number[] = []
+  const accountIdSet = new Set<string>()
+
+  posts.forEach((post, idx) => {
+    if (postNeedsStatsSync(post, force, maxStaleMs)) {
+      candidateIndices.push(idx)
+      for (const d of post.deliveries) {
+        if (d.status === 'published' && d.remotePostId) {
+          accountIdSet.add(d.accountId)
+        }
+      }
+    }
+  })
+
+  if (candidateIndices.length === 0) {
+    return posts
+  }
+
+  let accountMap = new Map<string, { instanceOrigin: string; accessToken: string }>()
+  if (accountIdSet.size > 0) {
+    try {
+      const connected = await getConnectedAccountsForDispatch(uid, Array.from(accountIdSet))
+      accountMap = new Map(
+        connected.map((acc) => [
+          acc.id,
+          { instanceOrigin: acc.instanceOrigin, accessToken: acc.accessToken },
+        ]),
+      )
+    } catch {
+      // Proceed with public URL origin fallback if account lookup fails
+    }
+  }
+
+  const nextPosts = [...posts]
+  const batch = getDb().batch()
+  let batchWrites = 0
+
+  await Promise.all(
+    candidateIndices.map(async (idx) => {
+      const post = posts[idx]!
+      const refreshed = await refreshDeliveriesEngagement({
+        deliveries: post.deliveries,
+        accountMap,
+      })
+
+      const updatedPost: Post = {
+        ...post,
+        deliveries: refreshed.deliveries,
+        likesCount: refreshed.likesCount,
+        bookmarksCount: refreshed.bookmarksCount,
+        statsUpdatedAt: refreshed.statsUpdatedAt,
+      }
+      nextPosts[idx] = updatedPost
+
+      if (refreshed.refreshedAny) {
+        const ref = userDoc(uid).collection('posts').doc(post.id)
+        batch.update(ref, {
+          deliveries: refreshed.deliveries,
+          likesCount: refreshed.likesCount,
+          bookmarksCount: refreshed.bookmarksCount,
+          statsUpdatedAt: refreshed.statsUpdatedAt,
+        })
+        batchWrites++
+      }
+    }),
+  )
+
+  if (batchWrites > 0) {
+    await batch.commit().catch(() => {})
+  }
+
+  return nextPosts
+}
+
+export async function syncSinglePostEngagement(
+  uid: string,
+  postId: string,
+): Promise<Post | null> {
+  const existing = await getPost(uid, postId)
+  if (!existing) return null
+  const [synced] = await syncPostsEngagementIfStale(uid, [existing], { force: true })
+  return synced ?? existing
+}
+
 export async function listPosts(
   uid: string,
-  options: { limit: number; cursor?: string },
+  options: { limit: number; cursor?: string; refreshStats?: boolean },
 ): Promise<{ items: Post[]; nextCursor: string | null }> {
   let query = userDoc(uid).collection('posts').orderBy('createdAt', 'desc')
 
@@ -435,7 +567,10 @@ export async function listPosts(
   const docs = snapshot.docs.map((doc) => normalizeStoredPost(doc.data() as Post))
 
   const hasMore = docs.length > options.limit
-  const items = hasMore ? docs.slice(0, options.limit) : docs
+  const rawItems = hasMore ? docs.slice(0, options.limit) : docs
+  const items = await syncPostsEngagementIfStale(uid, rawItems, {
+    force: Boolean(options.refreshStats),
+  })
   const lastItem = items[items.length - 1]
 
   return {
@@ -446,7 +581,7 @@ export async function listPosts(
 
 export async function listPublicPosts(
   uid: string,
-  options: { limit: number; cursor?: string },
+  options: { limit: number; cursor?: string; refreshStats?: boolean },
 ): Promise<{ profile: PublicAuthor; items: PublicPost[]; nextCursor: string | null }> {
   let query = userDoc(uid)
     .collection('posts')
@@ -464,7 +599,10 @@ export async function listPublicPosts(
   const rawPosts = snapshot.docs.map((doc) => normalizeStoredPost(doc.data() as Post))
 
   const hasMore = rawPosts.length > options.limit
-  const slice = hasMore ? rawPosts.slice(0, options.limit) : rawPosts
+  const rawSlice = hasMore ? rawPosts.slice(0, options.limit) : rawPosts
+  const slice = await syncPostsEngagementIfStale(uid, rawSlice, {
+    force: Boolean(options.refreshStats),
+  })
   const lastItem = slice[slice.length - 1]
 
   const author: PublicAuthor = {
@@ -484,7 +622,12 @@ export async function listPublicPosts(
         platform: d.platform,
         acct: d.acct,
         url: d.remoteUrl as string,
+        likesCount: d.likesCount ?? 0,
+        bookmarksCount: d.bookmarksCount ?? 0,
       })),
+    likesCount: post.likesCount,
+    bookmarksCount: post.bookmarksCount,
+    statsUpdatedAt: post.statsUpdatedAt,
     createdAt: post.createdAt,
     updatedAt: post.updatedAt,
   }))
@@ -516,6 +659,7 @@ export async function createPostRecord(
   const now = new Date().toISOString()
   const id = `pst_${Date.now().toString(36)}_${randomBytes(5).toString('hex')}`
 
+  const totals = sumDeliveryEngagement(input.deliveries)
   const post: Post = {
     id,
     content: input.content,
@@ -524,6 +668,9 @@ export async function createPostRecord(
     fediverseVisibility: input.fediverseVisibility,
     media: input.media,
     deliveries: input.deliveries,
+    likesCount: totals.likesCount,
+    bookmarksCount: totals.bookmarksCount,
+    statsUpdatedAt: totals.statsUpdatedAt,
     createdAt: now,
     updatedAt: now,
   }
@@ -539,7 +686,14 @@ export async function updatePostDeliveries(
 ): Promise<Post | null> {
   const ref = userDoc(uid).collection('posts').doc(postId)
   const updatedAt = new Date().toISOString()
-  await ref.update({ deliveries, updatedAt })
+  const totals = sumDeliveryEngagement(deliveries)
+  await ref.update({
+    deliveries,
+    likesCount: totals.likesCount,
+    bookmarksCount: totals.bookmarksCount,
+    statsUpdatedAt: totals.statsUpdatedAt,
+    updatedAt,
+  })
   const snap = await ref.get()
   return snap.exists ? normalizeStoredPost(snap.data() as Post) : null
 }
@@ -561,11 +715,21 @@ export async function updateSinglePostDelivery(
     const nextDeliveries = hasExisting
       ? current.deliveries.map((d) => (d.accountId === receipt.accountId ? receipt : d))
       : [...current.deliveries, receipt]
+    const totals = sumDeliveryEngagement(nextDeliveries)
 
-    tx.update(ref, { deliveries: nextDeliveries, updatedAt })
+    tx.update(ref, {
+      deliveries: nextDeliveries,
+      likesCount: totals.likesCount,
+      bookmarksCount: totals.bookmarksCount,
+      statsUpdatedAt: totals.statsUpdatedAt,
+      updatedAt,
+    })
     return {
       ...current,
       deliveries: nextDeliveries,
+      likesCount: totals.likesCount,
+      bookmarksCount: totals.bookmarksCount,
+      statsUpdatedAt: totals.statsUpdatedAt,
       updatedAt,
     }
   })

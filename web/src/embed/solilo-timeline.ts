@@ -20,6 +20,8 @@ const WIDGET_CSS = `
       --_border: var(--solilo-border, rgba(125, 120, 110, 0.22));
       --_accent: var(--solilo-accent, #5b6f5c);
       --_radius: var(--solilo-radius, 12px);
+      --_icon-heart: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z'/></svg>");
+      --_icon-bookmark: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z'/></svg>");
 
       color: var(--_fg);
       background: var(--_surface);
@@ -215,8 +217,53 @@ const WIDGET_CSS = `
       margin-block-start: 0.55rem;
       display: flex;
       flex-wrap: wrap;
+      align-items: center;
       gap: 0.45rem;
       font-size: 0.78rem;
+    }
+
+    .engagement-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.2rem 0.6rem;
+      min-block-size: 32px;
+      border-radius: 999px;
+      border: 1px solid var(--_border);
+      color: var(--_muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-icon {
+      display: inline-block;
+      width: 0.95em;
+      height: 0.95em;
+      background-color: currentColor;
+      mask: var(--_icon) no-repeat center / contain;
+      flex: none;
+      pointer-events: none;
+      forced-color-adjust: none;
+    }
+
+    .stat-icon.heart {
+      --_icon: var(--_icon-heart);
+      color: var(--_accent);
+    }
+
+    .stat-icon.bookmark {
+      --_icon: var(--_icon-bookmark);
+    }
+
+    .syn-item-meta {
+      display: flex;
+      flex-direction: column;
+      min-inline-size: 0;
+    }
+
+    .syn-item-stats {
+      font-size: 0.7rem;
+      color: var(--_muted);
+      font-variant-numeric: tabular-nums;
     }
 
     details.syn-dropdown {
@@ -699,53 +746,83 @@ export class SoliloTimelineElement extends HTMLElement {
         if (mediaGrid) body.append(mediaGrid)
       }
 
-      if (post.syndications.length > 0) {
-        const validSyns = post.syndications.filter((syn) => isSafeHttpUrl(syn.url))
-        if (validSyns.length > 0) {
-          const synWrap = document.createElement('div')
-          synWrap.className = 'syndications'
+      const validSyns = (post.syndications ?? []).filter((syn) => isSafeHttpUrl(syn.url))
+      const totalLikes = post.likesCount ?? 0
+      const totalBookmarks = post.bookmarksCount ?? 0
 
-          for (const platform of ['mastodon', 'misskey'] as const) {
-            const group = validSyns.filter((syn) => syn.platform === platform)
-            if (group.length === 0) continue
+      if (validSyns.length > 0 || totalLikes > 0 || totalBookmarks > 0) {
+        const synWrap = document.createElement('div')
+        synWrap.className = 'syndications'
 
-            const dropdown = document.createElement('details')
-            dropdown.className = 'syn-dropdown'
+        for (const platform of ['mastodon', 'misskey'] as const) {
+          const group = validSyns.filter((syn) => syn.platform === platform)
+          if (group.length === 0) continue
 
-            const summary = document.createElement('summary')
-            const dot = document.createElement('span')
-            dot.className = `syn-dot ${platform}`
-            dot.setAttribute('aria-hidden', 'true')
-            const text = document.createElement('span')
-            text.textContent = `${platform === 'mastodon' ? 'Mastodon' : 'Misskey'} (${group.length}) ▾`
-            summary.append(dot, text)
+          const dropdown = document.createElement('details')
+          dropdown.className = 'syn-dropdown'
 
-            const menu = document.createElement('div')
-            menu.className = 'syn-menu'
-            for (const syn of group) {
-              const link = document.createElement('a')
-              link.href = syn.url
-              link.target = '_blank'
-              link.rel = 'noopener noreferrer'
-              const acctSpan = document.createElement('span')
-              acctSpan.textContent = syn.acct
-              const arrowSpan = document.createElement('span')
-              arrowSpan.textContent = '↗'
-              link.append(acctSpan, arrowSpan)
-              link.addEventListener('click', () => {
-                dropdown.open = false
-              })
-              menu.append(link)
-            }
+          const summary = document.createElement('summary')
+          const dot = document.createElement('span')
+          dot.className = `syn-dot ${platform}`
+          dot.setAttribute('aria-hidden', 'true')
+          const text = document.createElement('span')
+          text.textContent = `${platform === 'mastodon' ? 'Mastodon' : 'Misskey'} (${group.length}) ▾`
+          summary.append(dot, text)
 
-            dropdown.append(summary, menu)
-            synWrap.append(dropdown)
+          const menu = document.createElement('div')
+          menu.className = 'syn-menu'
+          for (const syn of group) {
+            const link = document.createElement('a')
+            link.href = syn.url
+            link.target = '_blank'
+            link.rel = 'noopener noreferrer'
+            const metaCol = document.createElement('span')
+            metaCol.className = 'syn-item-meta'
+            const acctSpan = document.createElement('span')
+            acctSpan.textContent = syn.acct
+            const statsSpan = document.createElement('span')
+            statsSpan.className = 'syn-item-stats'
+            statsSpan.textContent = `获赞 ${syn.likesCount ?? 0} · 收藏 ${syn.bookmarksCount ?? 0}`
+            metaCol.append(acctSpan, statsSpan)
+            const arrowSpan = document.createElement('span')
+            arrowSpan.textContent = '↗'
+            link.append(metaCol, arrowSpan)
+            link.addEventListener('click', () => {
+              dropdown.open = false
+            })
+            menu.append(link)
           }
 
-          if (synWrap.childElementCount > 0) {
-            body.append(synWrap)
-          }
+          dropdown.append(summary, menu)
+          synWrap.append(dropdown)
         }
+
+        const likesPill = document.createElement('span')
+        likesPill.className = 'engagement-pill'
+        likesPill.setAttribute('part', 'likes-count')
+        likesPill.title = '全平台获赞总和'
+        likesPill.setAttribute('aria-label', `获赞 ${totalLikes}`)
+        const heartIcon = document.createElement('span')
+        heartIcon.className = 'stat-icon heart'
+        heartIcon.setAttribute('aria-hidden', 'true')
+        const likesNum = document.createElement('span')
+        likesNum.textContent = String(totalLikes)
+        likesPill.append(heartIcon, likesNum)
+
+        const bookmarksPill = document.createElement('span')
+        bookmarksPill.className = 'engagement-pill'
+        bookmarksPill.setAttribute('part', 'bookmarks-count')
+        bookmarksPill.title = '全平台被收藏总和'
+        bookmarksPill.setAttribute('aria-label', `收藏 ${totalBookmarks}`)
+        const bookmarkIcon = document.createElement('span')
+        bookmarkIcon.className = 'stat-icon bookmark'
+        bookmarkIcon.setAttribute('aria-hidden', 'true')
+        const bookmarksNum = document.createElement('span')
+        bookmarksNum.textContent = String(totalBookmarks)
+        bookmarksPill.append(bookmarkIcon, bookmarksNum)
+
+        synWrap.append(likesPill, bookmarksPill)
+        body.append(synWrap)
       }
 
       li.append(meta, body)

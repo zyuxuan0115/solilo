@@ -64,6 +64,7 @@ fun TimelinePostCard(
   post: Post,
   onUpdate: suspend (postId: String, content: String, cw: String?, visibility: SoliloVisibility) -> Unit,
   onRetryDelivery: suspend (postId: String, accountId: String) -> Post,
+  onSyncStats: suspend (postId: String) -> Post,
   onRequestDelete: (Post) -> Unit,
   onOpenMedia: (List<PostMedia>, Int) -> Unit,
 ) {
@@ -76,10 +77,15 @@ fun TimelinePostCard(
   var draftCw by remember(post.id, post.contentWarning) { mutableStateOf(post.contentWarning.orEmpty()) }
   var draftVisibility by remember(post.id, post.visibility) { mutableStateOf(post.visibility) }
   var saving by remember { mutableStateOf(false) }
+  var syncingStats by remember { mutableStateOf(false) }
   var editError by remember { mutableStateOf<String?>(null) }
 
   val mastodonDeliveries = post.deliveries.filter { it.platform == FediversePlatform.MASTODON }
   val misskeyDeliveries = post.deliveries.filter { it.platform == FediversePlatform.MISSKEY }
+  val hasPublishedDelivery = post.deliveries.any {
+    it.status == DeliveryStatus.PUBLISHED && (!it.remotePostId.isNullOrBlank() || !it.remoteUrl.isNullOrBlank())
+  }
+  val showEngagement = hasPublishedDelivery || post.likesCount > 0 || post.bookmarksCount > 0
 
   Card(
     modifier = Modifier.fillMaxWidth(),
@@ -222,7 +228,7 @@ fun TimelinePostCard(
           PostMediaGrid(media = post.media, onOpenMedia = onOpenMedia)
         }
 
-        if (post.deliveries.isNotEmpty()) {
+        if (post.deliveries.isNotEmpty() || showEngagement) {
           FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -242,6 +248,46 @@ fun TimelinePostCard(
                 deliveries = misskeyDeliveries,
                 onRetryDelivery = onRetryDelivery,
               )
+            }
+            if (showEngagement) {
+              Surface(
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, soliloColors.border),
+                color = MaterialTheme.colorScheme.background,
+              ) {
+                Text(
+                  text = "♥ ${post.likesCount}  ·  收藏 ${post.bookmarksCount}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = soliloColors.muted,
+                  modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                )
+              }
+              if (hasPublishedDelivery) {
+                OutlinedButton(
+                  onClick = {
+                    if (syncingStats) return@OutlinedButton
+                    scope.launch {
+                      syncingStats = true
+                      try {
+                        onSyncStats(post.id)
+                      } catch (_: Exception) {
+                        // Ignore transient sync errors; previous totals remain visible
+                      } finally {
+                        syncingStats = false
+                      }
+                    }
+                  },
+                  enabled = !syncingStats,
+                  shape = RoundedCornerShape(999.dp),
+                  contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                ) {
+                  Text(
+                    text = if (syncingStats) "同步中…" else "↻ 更新互动",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = soliloColors.muted,
+                  )
+                }
+              }
             }
           }
         }
@@ -429,7 +475,13 @@ private fun DeliveryPlatformDropdownButton(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
-            if (!isSucceeded) {
+            if (isSucceeded) {
+              Text(
+                text = "获赞 ${d.likesCount} · 收藏 ${d.bookmarksCount}",
+                style = MaterialTheme.typography.labelSmall,
+                color = soliloColors.muted,
+              )
+            } else {
               Text(
                 text = if (isRetrying) "再次发送给 ${d.acct}…" else (d.error ?: "未成功送达该实例"),
                 style = MaterialTheme.typography.labelSmall,
@@ -444,7 +496,7 @@ private fun DeliveryPlatformDropdownButton(
             TextButton(
               onClick = {
                 expanded = false
-                openUrlInBrowserOrTab(context, d.remoteUrl!!)
+                openUrlInBrowserOrTab(context, d.remoteUrl.orEmpty())
               },
             ) {
               Text("查看 ↗", fontWeight = FontWeight.SemiBold)

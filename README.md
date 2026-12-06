@@ -16,6 +16,7 @@
   - Connect any number of Mastodon (dynamic OAuth 2.0 app registration) and Misskey (MiAuth) instances; OAuth/MiAuth tokens are encrypted at rest with **AES-256-GCM**.
   - **Split Platform Dropdowns**: Check the **Mastodon** or **Misskey** box directly to select *all* connected accounts on that platform, or expand the dropdown to toggle individual accounts.
   - **Fault-Tolerant Retry Tracking**: If a remote Fediverse server is down or times out, Solilo records the per-instance failure receipt and displays a **Retry (`再次发送`)** button next to that instance until delivery succeeds (`查看 ↗`).
+  - **Cross-Platform Likes & Bookmarks Aggregation**: Automatically fetches and sums total likes (`favourites_count` on Mastodon + `reactions` on Misskey) and total bookmarks/clips (`bookmarks_count` where exposed + `clippedCount` on Misskey) across every published instance, displaying totals in Web, Android, and `<solilo-timeline>`, and returning `likesCount` + `bookmarksCount` via the API.
 - **Shared Account Across Web & Native Mobile**:
   - **Web (`web/`)**: React 19 + Vite 6 + TypeScript (`Warm Paper` light theme with sakura-pink primary buttons & `Quiet Night` dark theme, plus an offline Local Sandbox preview mode).
   - **Android (`android/`)**: Native Kotlin + Jetpack Compose app (`cc.kate0115.solilo`) sharing the exact same **Firebase Authentication** Email/Password account, timeline, Fediverse bindings (`solilo://oauth-callback` deep-link return), and visual palette.
@@ -143,6 +144,7 @@ You can fetch all **`public`** posts and your public author profile (`displayNam
 | :--- | :--- | :--- | :--- |
 | `limit` | `integer` (`1`–`100`) | `20` | Number of public posts to return per page. |
 | `cursor` | `string` (optional) | — | Pass `nextCursor` from the previous response to fetch the next older page (`null` means end of timeline). |
+| `refreshStats` | `"true"` \| `"false"` (optional) | — | Pass `refreshStats=true` to bypass the short TTL cache and force a live refresh of remote `likesCount` and `bookmarksCount` across all connected Mastodon & Misskey instances (automatically refreshed every 2 minutes on normal reads). |
 
 ### Examples
 
@@ -201,9 +203,21 @@ console.log(data.profile, data.items, data.nextCursor)
         {
           "platform": "mastodon",
           "acct": "@kate@mastodon.social",
-          "url": "https://mastodon.social/@kate/11348392019283"
+          "url": "https://mastodon.social/@kate/11348392019283",
+          "likesCount": 6,
+          "bookmarksCount": 0
+        },
+        {
+          "platform": "misskey",
+          "acct": "@kate@misskey.io",
+          "url": "https://misskey.io/notes/9x8w7v6u5t",
+          "likesCount": 4,
+          "bookmarksCount": 2
         }
       ],
+      "likesCount": 10,
+      "bookmarksCount": 2,
+      "statsUpdatedAt": "2026-12-05T21:15:00.000Z",
       "createdAt": "2026-12-05T21:00:00.000Z",
       "updatedAt": "2026-12-05T21:00:01.000Z"
     }

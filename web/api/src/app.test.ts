@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { app } from './app.js'
+import { sumDeliveryEngagement } from './services/fediverse/dispatcher.js'
 import {
   decryptSecret,
   encryptSecret,
@@ -36,6 +37,7 @@ describe('Solilo API skeleton', () => {
     assert.ok('/apps/solilo/api/media/{id}' in spec.paths)
     assert.ok('/apps/solilo/api/posts' in spec.paths)
     assert.ok('/apps/solilo/api/posts/{id}/deliveries/{accountId}/retry' in spec.paths)
+    assert.ok('/apps/solilo/api/posts/{id}/sync-stats' in spec.paths)
     assert.ok('/apps/solilo/api/accounts/mastodon/connect' in spec.paths)
     assert.ok('/apps/solilo/api/accounts/misskey/connect' in spec.paths)
     assert.ok('/apps/solilo/api/api-keys' in spec.paths)
@@ -64,6 +66,10 @@ describe('Solilo API skeleton', () => {
       { method: 'POST' },
     )
     assert.equal(resRetry.status, 401)
+    const resSyncStats = await app.request('/apps/solilo/api/posts/pst_1/sync-stats', {
+      method: 'POST',
+    })
+    assert.equal(resSyncStats.status, 401)
   })
 
   it('rejects tampered media signatures with 403', async () => {
@@ -122,5 +128,53 @@ describe('Solilo API skeleton', () => {
     assert.throws(() => normalizeInstanceOrigin('localhost'))
     assert.throws(() => normalizeInstanceOrigin('127.0.0.1'))
     assert.throws(() => normalizeInstanceOrigin('192.168.1.1'))
+  })
+
+  it('aggregates likes and bookmarks across published Mastodon and Misskey deliveries only', () => {
+    const summary = sumDeliveryEngagement([
+      {
+        accountId: 'masto_1',
+        platform: 'mastodon',
+        acct: '@kate@mastodon.social',
+        status: 'published',
+        remotePostId: '101',
+        remoteUrl: 'https://mastodon.social/@kate/101',
+        likesCount: 5,
+        bookmarksCount: 1,
+        statsUpdatedAt: '2026-12-05T20:00:00.000Z',
+        error: null,
+        deliveredAt: '2026-12-05T19:00:00.000Z',
+      },
+      {
+        accountId: 'misskey_1',
+        platform: 'misskey',
+        acct: '@kate@misskey.io',
+        status: 'published',
+        remotePostId: 'note_202',
+        remoteUrl: 'https://misskey.io/notes/note_202',
+        likesCount: 7,
+        bookmarksCount: 3,
+        statsUpdatedAt: '2026-12-05T20:05:00.000Z',
+        error: null,
+        deliveredAt: '2026-12-05T19:00:01.000Z',
+      },
+      {
+        accountId: 'failed_1',
+        platform: 'mastodon',
+        acct: '@kate@down.example',
+        status: 'failed',
+        remotePostId: null,
+        remoteUrl: null,
+        likesCount: 99,
+        bookmarksCount: 99,
+        statsUpdatedAt: null,
+        error: 'timeout',
+        deliveredAt: null,
+      },
+    ])
+
+    assert.equal(summary.likesCount, 12)
+    assert.equal(summary.bookmarksCount, 4)
+    assert.equal(summary.statsUpdatedAt, '2026-12-05T20:05:00.000Z')
   })
 })

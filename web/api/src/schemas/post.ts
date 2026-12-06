@@ -54,6 +54,13 @@ export const DeliveryReceiptSchema = z
       .string()
       .nullable()
       .openapi({ example: 'https://mastodon.social/@kate/11348392019283' }),
+    likesCount: z.number().int().nonnegative().default(0).openapi({ example: 5 }),
+    bookmarksCount: z.number().int().nonnegative().default(0).openapi({ example: 1 }),
+    statsUpdatedAt: z
+      .string()
+      .nullable()
+      .default(null)
+      .openapi({ example: '2026-12-05T21:15:00.000Z' }),
     error: z.string().nullable().openapi({ example: null }),
     deliveredAt: z.string().nullable().openapi({ example: '2026-11-14T21:00:01.000Z' }),
   })
@@ -70,6 +77,34 @@ export const PostSchema = z
     fediverseVisibility: FediverseVisibilitySchema,
     media: z.array(PostMediaSchema).max(4).default([]),
     deliveries: z.array(DeliveryReceiptSchema),
+    likesCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .openapi({
+        example: 8,
+        description:
+          'Sum of likes / favourites / reactions across all connected social networking sites.',
+      }),
+    bookmarksCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .openapi({
+        example: 2,
+        description:
+          'Sum of bookmarks / clips across all connected social networking sites.',
+      }),
+    statsUpdatedAt: z
+      .string()
+      .nullable()
+      .default(null)
+      .openapi({
+        example: '2026-12-05T21:15:00.000Z',
+        description: 'ISO timestamp when cross-platform engagement counts were last synced.',
+      }),
     createdAt: z.string().openapi({ example: '2026-11-14T21:00:00.000Z' }),
     updatedAt: z.string().openapi({ example: '2026-11-14T21:00:01.000Z' }),
   })
@@ -137,6 +172,8 @@ export const PublicSyndicationSchema = z.object({
   platform: FediversePlatformSchema,
   acct: z.string().openapi({ example: '@kate@mastodon.social' }),
   url: z.string().url().openapi({ example: 'https://mastodon.social/@kate/11348392019283' }),
+  likesCount: z.number().int().nonnegative().default(0).openapi({ example: 5 }),
+  bookmarksCount: z.number().int().nonnegative().default(0).openapi({ example: 0 }),
 })
 
 export const PublicPostSchema = z
@@ -147,6 +184,31 @@ export const PublicPostSchema = z
     contentWarning: z.string().nullable(),
     media: z.array(PostMediaSchema).max(4).default([]),
     syndications: z.array(PublicSyndicationSchema),
+    likesCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .openapi({
+        example: 8,
+        description:
+          'Sum of likes / favourites / reactions across all connected social networking sites.',
+      }),
+    bookmarksCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .default(0)
+      .openapi({
+        example: 2,
+        description:
+          'Sum of bookmarks / clips across all connected social networking sites.',
+      }),
+    statsUpdatedAt: z
+      .string()
+      .nullable()
+      .default(null)
+      .openapi({ example: '2026-12-05T21:15:00.000Z' }),
     createdAt: z.string(),
     updatedAt: z.string(),
   })

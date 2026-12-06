@@ -57,10 +57,15 @@ interface SoliloRepository {
   suspend fun updateDisplayName(displayName: String): UserProfile
   suspend fun uploadAvatar(context: Context, uri: Uri): UserProfile
   suspend fun deleteAvatar(): UserProfile
-  suspend fun listPosts(limit: Int = 25, cursor: String? = null): PostListResponse
+  suspend fun listPosts(
+    limit: Int = 25,
+    cursor: String? = null,
+    refreshStats: Boolean = false,
+  ): PostListResponse
   suspend fun uploadMedia(context: Context, uri: Uri, alt: String?): PostMedia
   suspend fun createPost(input: CreatePostRequest): Post
   suspend fun retryDelivery(postId: String, accountId: String): Post
+  suspend fun syncPostStats(postId: String): Post
   suspend fun updatePost(postId: String, patch: UpdatePostRequest): Post
   suspend fun deletePost(postId: String)
   suspend fun listAccounts(): List<ConnectedAccount>
@@ -219,12 +224,19 @@ class CloudSoliloRepository(
     return normalizeProfile(updated, apiBase)
   }
 
-  override suspend fun listPosts(limit: Int, cursor: String?): PostListResponse {
+  override suspend fun listPosts(
+    limit: Int,
+    cursor: String?,
+    refreshStats: Boolean,
+  ): PostListResponse {
     val apiBase = baseUrlProvider().trimEnd('/')
     val qs = buildList {
       add("limit=$limit")
       if (!cursor.isNullOrBlank()) {
         add("cursor=${URLEncoder.encode(cursor, Charsets.UTF_8.name())}")
+      }
+      if (refreshStats) {
+        add("refreshStats=true")
       }
     }.joinToString("&")
     val raw = executeJsonRequest<PostListResponse>("/posts?$qs")
@@ -302,6 +314,17 @@ class CloudSoliloRepository(
     val encodedAccountId = URLEncoder.encode(accountId, Charsets.UTF_8.name())
     val updated = executeJsonRequest<Post>(
       path = "/posts/$encodedPostId/deliveries/$encodedAccountId/retry",
+      method = "POST",
+      jsonBody = "{}",
+    )
+    return normalizePostMedia(updated, apiBase)
+  }
+
+  override suspend fun syncPostStats(postId: String): Post {
+    val apiBase = baseUrlProvider().trimEnd('/')
+    val encodedPostId = URLEncoder.encode(postId, Charsets.UTF_8.name())
+    val updated = executeJsonRequest<Post>(
+      path = "/posts/$encodedPostId/sync-stats",
       method = "POST",
       jsonBody = "{}",
     )
@@ -448,6 +471,9 @@ class SandboxSoliloRepository(
               status = DeliveryStatus.PUBLISHED,
               remotePostId = "113480001",
               remoteUrl = "https://mastodon.social/@kate",
+              likesCount = 6,
+              bookmarksCount = 1,
+              statsUpdatedAt = earlier,
               deliveredAt = earlier,
             ),
             DeliveryReceipt(
@@ -458,6 +484,9 @@ class SandboxSoliloRepository(
               error = "实例响应超时，服务器可能暂时不可用",
             ),
           ),
+          likesCount = 6,
+          bookmarksCount = 1,
+          statsUpdatedAt = earlier,
           createdAt = earlier,
           updatedAt = earlier,
         ),
@@ -503,7 +532,11 @@ class SandboxSoliloRepository(
     return updated
   }
 
-  override suspend fun listPosts(limit: Int, cursor: String?): PostListResponse {
+  override suspend fun listPosts(
+    limit: Int,
+    cursor: String?,
+    refreshStats: Boolean,
+  ): PostListResponse {
     val sorted = loadState().posts.sortedByDescending { it.createdAt }
     val startIdx = if (cursor != null) sorted.indexOfFirst { it.createdAt < cursor } else 0
     if (startIdx < 0) return PostListResponse(items = emptyList(), nextCursor = null)
@@ -613,7 +646,32 @@ class SandboxSoliloRepository(
       }
     }
 
-    val updatedPost = post.copy(deliveries = updatedDeliveries, updatedAt = now)
+    val updatedPost = post.copy(
+      deliveries = updatedDeliveries,
+      likesCount = updatedDeliveries.filter { it.status == DeliveryStatus.PUBLISHED }.sumOf { it.likesCount },
+      bookmarksCount = updatedDeliveries.filter { it.status == DeliveryStatus.PUBLISHED }.sumOf { it.bookmarksCount },
+      statsUpdatedAt = now,
+      updatedAt = now,
+    )
+    saveState(state.copy(posts = state.posts.map { if (it.id == postId) updatedPost else it }))
+    return updatedPost
+  }
+
+  override suspend fun syncPostStats(postId: String): Post {
+    delay(400)
+    val state = loadState()
+    val post = state.posts.firstOrNull { it.id == postId }
+      ?: throw IllegalArgumentException("未找到该条记录。")
+    val now = Instant.now().toString()
+    val updatedDeliveries = post.deliveries.map { d ->
+      if (d.status == DeliveryStatus.PUBLISHED) d.copy(statsUpdatedAt = now) else d
+    }
+    val updatedPost = post.copy(
+      deliveries = updatedDeliveries,
+      likesCount = updatedDeliveries.filter { it.status == DeliveryStatus.PUBLISHED }.sumOf { it.likesCount },
+      bookmarksCount = updatedDeliveries.filter { it.status == DeliveryStatus.PUBLISHED }.sumOf { it.bookmarksCount },
+      statsUpdatedAt = now,
+    )
     saveState(state.copy(posts = state.posts.map { if (it.id == postId) updatedPost else it }))
     return updatedPost
   }

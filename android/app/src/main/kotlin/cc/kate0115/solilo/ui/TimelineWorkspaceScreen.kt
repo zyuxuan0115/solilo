@@ -242,7 +242,7 @@ fun TimelineWorkspaceScreen(
               style = MaterialTheme.typography.titleMedium,
               fontWeight = FontWeight.SemiBold,
             )
-            TextButton(onClick = { viewModel.refreshWorkspace() }) {
+            TextButton(onClick = { viewModel.refreshWorkspace(forceRefreshStats = true) }) {
               Text(if (state.loadingWorkspace) "刷新中…" else "刷新")
             }
           }
@@ -309,6 +309,7 @@ fun TimelineWorkspaceScreen(
               post = post,
               onUpdate = { id, content, cw, vis -> viewModel.updatePost(id, content, cw, vis) },
               onRetryDelivery = { postId, accountId -> viewModel.retryDelivery(postId, accountId) },
+              onSyncStats = { postId -> viewModel.syncPostStats(postId) },
               onRequestDelete = { postPendingDelete = it },
               onOpenMedia = { list, idx ->
                 lightboxMedia = list

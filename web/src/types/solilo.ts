@@ -38,6 +38,9 @@ export interface DeliveryReceipt {
   status: 'pending' | 'published' | 'failed'
   remotePostId: string | null
   remoteUrl: string | null
+  likesCount?: number
+  bookmarksCount?: number
+  statsUpdatedAt?: string | null
   error: string | null
   deliveredAt: string | null
 }
@@ -50,6 +53,9 @@ export interface Post {
   fediverseVisibility: FediverseVisibility
   media: PostMedia[]
   deliveries: DeliveryReceipt[]
+  likesCount: number
+  bookmarksCount: number
+  statsUpdatedAt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -82,6 +88,8 @@ export interface PublicSyndication {
   platform: FediversePlatform
   acct: string
   url: string
+  likesCount?: number
+  bookmarksCount?: number
 }
 
 export interface PublicPost {
@@ -91,6 +99,9 @@ export interface PublicPost {
   contentWarning: string | null
   media: PostMedia[]
   syndications: PublicSyndication[]
+  likesCount: number
+  bookmarksCount: number
+  statsUpdatedAt?: string | null
   createdAt: string
   updatedAt: string
 }

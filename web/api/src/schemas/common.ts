@@ -29,4 +29,13 @@ export const TimelineQuerySchema = z.object({
       example: '2026-11-14T21:00:00.000Z',
       description: 'ISO timestamp cursor from previous page nextCursor.',
     }),
+  refreshStats: z
+    .enum(['true', 'false', '1', '0'])
+    .optional()
+    .openapi({
+      param: { name: 'refreshStats', in: 'query' },
+      example: 'true',
+      description:
+        'Set to "true" to force an immediate live sync of cross-platform like & bookmark counts from Mastodon and Misskey.',
+    }),
 })

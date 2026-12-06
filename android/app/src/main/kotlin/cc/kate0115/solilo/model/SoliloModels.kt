@@ -75,6 +75,9 @@ data class DeliveryReceipt(
   val status: DeliveryStatus,
   val remotePostId: String? = null,
   val remoteUrl: String? = null,
+  val likesCount: Int = 0,
+  val bookmarksCount: Int = 0,
+  val statsUpdatedAt: String? = null,
   val error: String? = null,
   val deliveredAt: String? = null,
 )
@@ -88,6 +91,9 @@ data class Post(
   val fediverseVisibility: FediverseVisibility = FediverseVisibility.PUBLIC,
   val media: List<PostMedia> = emptyList(),
   val deliveries: List<DeliveryReceipt> = emptyList(),
+  val likesCount: Int = 0,
+  val bookmarksCount: Int = 0,
+  val statsUpdatedAt: String? = null,
   val createdAt: String,
   val updatedAt: String,
 )

@@ -182,12 +182,12 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
     firebaseAuth?.signOut()
   }
 
-  fun refreshWorkspace() {
+  fun refreshWorkspace(forceRefreshStats: Boolean = false) {
     val repo = activeRepo() ?: return
     viewModelScope.launch {
       _uiState.update { it.copy(loadingWorkspace = true) }
       try {
-        val postsRes = repo.listPosts(limit = 25)
+        val postsRes = repo.listPosts(limit = 25, refreshStats = forceRefreshStats)
         val accountsRes = repo.listAccounts()
         val profileRes = repo.getProfile()
         val keyRes = repo.getReadApiKey()
@@ -314,6 +314,15 @@ class SoliloViewModel(application: Application) : AndroidViewModel(application) 
   suspend fun retryDelivery(postId: String, accountId: String): Post {
     val repo = activeRepo() ?: throw IllegalStateException("未登录")
     val updated = repo.retryDelivery(postId, accountId)
+    _uiState.update { state ->
+      state.copy(posts = state.posts.map { if (it.id == postId) updated else it })
+    }
+    return updated
+  }
+
+  suspend fun syncPostStats(postId: String): Post {
+    val repo = activeRepo() ?: throw IllegalStateException("未登录")
+    val updated = repo.syncPostStats(postId)
     _uiState.update { state ->
       state.copy(posts = state.posts.map { if (it.id == postId) updated else it })
     }

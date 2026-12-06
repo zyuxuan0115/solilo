@@ -30,3 +30,8 @@ export interface PublishPostResult {
   remotePostId: string
   remoteUrl: string | null
 }
+
+export interface RemoteEngagementStats {
+  likesCount: number
+  bookmarksCount: number
+}

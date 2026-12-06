@@ -5,10 +5,11 @@ import type {
   OutboundMediaFile,
   PublishPostInput,
   PublishPostResult,
+  RemoteEngagementStats,
   VerifiedRemoteProfile,
 } from './types.js'
 
-const MASTODON_SCOPES = 'read:accounts write:statuses write:media'
+const MASTODON_SCOPES = 'read:accounts read:statuses write:statuses write:media'
 
 export function getMastodonCallbackUrl(): string {
   return `${env.publicApiBaseUrl}/accounts/mastodon/callback`
@@ -256,5 +257,67 @@ export async function publishToMastodon(input: PublishPostInput): Promise<Publis
   return {
     remotePostId: String(status.id),
     remoteUrl: status.url ?? status.uri ?? null,
+  }
+}
+
+export async function fetchMastodonStatusStats(params: {
+  instanceOrigin: string
+  remotePostId: string
+  accessToken?: string | null
+}): Promise<RemoteEngagementStats> {
+  const endpoint = `${params.instanceOrigin}/api/v1/statuses/${encodeURIComponent(params.remotePostId)}`
+
+  let response = await fetch(endpoint, {
+    headers: {
+      Accept: 'application/json',
+      ...(params.accessToken ? { Authorization: `Bearer ${params.accessToken}` } : {}),
+    },
+    signal: AbortSignal.timeout(5_000),
+  })
+
+  // Older OAuth tokens created before read:statuses was requested may return 401/403;
+  // public and unlisted Mastodon statuses remain readable without Authorization.
+  if ((response.status === 401 || response.status === 403) && params.accessToken) {
+    response = await fetch(endpoint, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(5_000),
+    })
+  }
+
+  if (!response.ok) {
+    throw new Error(`Mastodon status lookup HTTP ${response.status}`)
+  }
+
+  const payload = (await response.json()) as {
+    favourites_count?: number
+    bookmarks_count?: number
+    emoji_reactions?: Array<{ count?: number }>
+    reactions?: Array<{ count?: number }>
+  }
+
+  const favourites =
+    typeof payload.favourites_count === 'number' && payload.favourites_count > 0
+      ? Math.trunc(payload.favourites_count)
+      : 0
+
+  const reactionList = Array.isArray(payload.emoji_reactions)
+    ? payload.emoji_reactions
+    : Array.isArray(payload.reactions)
+      ? payload.reactions
+      : []
+  const extraReactions = reactionList.reduce(
+    (sum, item) =>
+      sum + (typeof item?.count === 'number' && item.count > 0 ? Math.trunc(item.count) : 0),
+    0,
+  )
+
+  const bookmarks =
+    typeof payload.bookmarks_count === 'number' && payload.bookmarks_count > 0
+      ? Math.trunc(payload.bookmarks_count)
+      : 0
+
+  return {
+    likesCount: favourites + extraReactions,
+    bookmarksCount: bookmarks,
   }
 }

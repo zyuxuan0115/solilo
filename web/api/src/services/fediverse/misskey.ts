@@ -4,6 +4,7 @@ import type {
   OutboundMediaFile,
   PublishPostInput,
   PublishPostResult,
+  RemoteEngagementStats,
   VerifiedRemoteProfile,
 } from './types.js'
 
@@ -149,5 +150,59 @@ export async function publishToMisskey(input: PublishPostInput): Promise<Publish
   return {
     remotePostId: noteId,
     remoteUrl: `${input.instanceOrigin}/notes/${encodeURIComponent(noteId)}`,
+  }
+}
+
+export async function fetchMisskeyNoteStats(params: {
+  instanceOrigin: string
+  remotePostId: string
+  accessToken?: string | null
+}): Promise<RemoteEngagementStats> {
+  const endpoint = `${params.instanceOrigin}/api/notes/show`
+
+  let response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(
+      params.accessToken
+        ? { noteId: params.remotePostId, i: params.accessToken }
+        : { noteId: params.remotePostId },
+    ),
+    signal: AbortSignal.timeout(5_000),
+  })
+
+  if ((response.status === 401 || response.status === 403) && params.accessToken) {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ noteId: params.remotePostId }),
+      signal: AbortSignal.timeout(5_000),
+    })
+  }
+
+  if (!response.ok) {
+    throw new Error(`Misskey notes/show HTTP ${response.status}`)
+  }
+
+  const payload = (await response.json()) as {
+    reactions?: Record<string, number>
+    clippedCount?: number
+    bookmarksCount?: number
+    favoritesCount?: number
+  }
+
+  const likesCount = Object.values(payload.reactions ?? {}).reduce(
+    (sum, val) => sum + (typeof val === 'number' && val > 0 ? Math.trunc(val) : 0),
+    0,
+  )
+
+  const rawClips =
+    payload.clippedCount ?? payload.bookmarksCount ?? payload.favoritesCount ?? 0
+  const bookmarksCount =
+    typeof rawClips === 'number' && rawClips > 0 ? Math.trunc(rawClips) : 0
+
+  return {
+    likesCount,
+    bookmarksCount,
   }
 }

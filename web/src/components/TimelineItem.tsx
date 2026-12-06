@@ -7,6 +7,7 @@ interface TimelineItemProps {
   post: Post
   onUpdate: (id: string, patch: UpdatePostInput) => Promise<void>
   onRetryDelivery: (postId: string, accountId: string) => Promise<Post>
+  onSyncStats: (postId: string) => Promise<Post>
   onRequestDelete: (post: Post) => void
   onOpenMedia: (mediaList: PostMedia[], index: number) => void
 }
@@ -15,6 +16,7 @@ export function TimelineItem({
   post,
   onUpdate,
   onRetryDelivery,
+  onSyncStats,
   onRequestDelete,
   onOpenMedia,
 }: TimelineItemProps) {
@@ -23,6 +25,7 @@ export function TimelineItem({
   const [draftCw, setDraftCw] = useState(post.contentWarning ?? '')
   const [draftVisibility, setDraftVisibility] = useState<SoliloVisibility>(post.visibility)
   const [saving, setSaving] = useState(false)
+  const [syncingStats, setSyncingStats] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const editContentId = useId()
@@ -33,6 +36,22 @@ export function TimelineItem({
   const mediaList = post.media ?? []
   const mastodonDeliveries = post.deliveries.filter((d) => d.platform === 'mastodon')
   const misskeyDeliveries = post.deliveries.filter((d) => d.platform === 'misskey')
+  const hasPublishedDelivery = post.deliveries.some(
+    (d) => d.status === 'published' && Boolean(d.remotePostId || d.remoteUrl),
+  )
+  const totalLikes = post.likesCount ?? 0
+  const totalBookmarks = post.bookmarksCount ?? 0
+  const showEngagement = hasPublishedDelivery || totalLikes > 0 || totalBookmarks > 0
+
+  async function handleSyncStatsClick() {
+    if (syncingStats) return
+    setSyncingStats(true)
+    try {
+      await onSyncStats(post.id)
+    } finally {
+      setSyncingStats(false)
+    }
+  }
 
   function startEditing() {
     setDraftContent(post.content)
@@ -204,8 +223,8 @@ export function TimelineItem({
               </>
             )}
 
-            {post.deliveries.length > 0 ? (
-              <div className="delivery-dropdown-group" role="group" aria-label="联邦宇宙同步记录">
+            {post.deliveries.length > 0 || showEngagement ? (
+              <div className="delivery-dropdown-group" role="group" aria-label="联邦宇宙同步与互动统计">
                 <DeliveryPlatformDropdown
                   postId={post.id}
                   platform="mastodon"
@@ -218,6 +237,46 @@ export function TimelineItem({
                   deliveries={misskeyDeliveries}
                   onRetryDelivery={onRetryDelivery}
                 />
+                {showEngagement ? (
+                  <div className="engagement-pill-group" role="group" aria-label="全平台互动总和">
+                    <span
+                      className="engagement-stat-pill"
+                      title="全部社交网站被 Like / 喜欢 / 表情反应的次数总和"
+                    >
+                      <span className="stat-mask-icon heart" aria-hidden="true" />
+                      <span className="visually-hidden">全部社交网站获赞总和：</span>
+                      <span>{totalLikes}</span>
+                    </span>
+                    <span
+                      className="engagement-stat-pill"
+                      title="全部社交网站被收藏（Bookmark / Clip）的次数总和"
+                    >
+                      <span className="stat-mask-icon bookmark" aria-hidden="true" />
+                      <span className="visually-hidden">全部社交网站被收藏总和：</span>
+                      <span>{totalBookmarks}</span>
+                    </span>
+                    {hasPublishedDelivery ? (
+                      <button
+                        type="button"
+                        className="engagement-sync-btn"
+                        disabled={syncingStats}
+                        onClick={() => void handleSyncStatsClick()}
+                        aria-label="刷新全平台获赞与收藏次数"
+                        title={
+                          post.statsUpdatedAt
+                            ? `上次同步：${formatFullDateTime(post.statsUpdatedAt)}（点击立即更新）`
+                            : '点击从各社交网站拉取最新获赞与收藏数'
+                        }
+                      >
+                        <span
+                          className={`stat-mask-icon refresh ${syncingStats ? 'is-spinning' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{syncingStats ? '同步中…' : '更新互动'}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
