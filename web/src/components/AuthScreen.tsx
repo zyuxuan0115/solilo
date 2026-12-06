@@ -73,9 +73,13 @@ export function AuthScreen({ onEnterSandbox }: AuthScreenProps) {
     <main className="auth-layout">
       <section className="auth-card" aria-labelledby={formHeadingId}>
         <header className="auth-brand">
-          <span className="brand-mark" aria-hidden="true">
-            ◌
-          </span>
+          <img
+            src={`${import.meta.env.BASE_URL}solilo-icon.webp`}
+            alt=""
+            width={48}
+            height={48}
+            className="auth-app-icon"
+          />
           <div>
             <h1 id={formHeadingId} className="auth-title">
               Solilo

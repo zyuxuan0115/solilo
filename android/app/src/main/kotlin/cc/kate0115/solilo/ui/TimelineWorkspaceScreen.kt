@@ -1,6 +1,8 @@
 package cc.kate0115.solilo.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,10 +38,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import cc.kate0115.solilo.R
 import cc.kate0115.solilo.model.FediversePlatform
 import cc.kate0115.solilo.model.Post
 import cc.kate0115.solilo.model.PostMedia
@@ -120,9 +126,17 @@ fun TimelineWorkspaceScreen(
 
             Row(
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+              horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-              Text("◌", color = MaterialTheme.colorScheme.primary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+              Image(
+                painter = painterResource(id = R.drawable.solilo_app_icon),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                  .size(26.dp)
+                  .clip(RoundedCornerShape(7.dp))
+                  .border(1.dp, soliloColors.border, RoundedCornerShape(7.dp)),
+              )
               Text("Solilo", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
               if (state.isSandbox) {
                 Surface(
